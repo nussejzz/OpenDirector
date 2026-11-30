@@ -4,16 +4,22 @@ The service plans a chain of MiniMax-H3 Ref2VA hops from a storyboard, runs
 them one at a time, splices them once and serves the final MP4. OpenDirector
 submits one job, polls it by its durable ID and downloads that final file
 from the configured service only.
+
+A board job is the lead of a board run: it creates a service job whose segments
+are the board rows, each with its own images, or re-rolls the latest one from a
+hop with the rows' current prompts and images. Each regenerated row has its own
+job, which waits for its hop in that revision and delivers the hop's clip.
 """
 import asyncio
 import json
 import re
+import time
 from urllib.parse import quote, urlsplit
 
 import httpx
 
-from opendirector.domain.h3_long_video import (H3_LONG_VIDEO_RATIOS, H3_LONG_VIDEO_RESULT_BYTES, h3_long_video_capabilities,
-                                               parse_storyboard)
+from opendirector.domain.h3_long_video import (H3_LONG_VIDEO_RATIOS, H3_LONG_VIDEO_RESULT_BYTES, attempt_id,
+                                               h3_long_video_capabilities, parse_storyboard, row_seconds, service_attempt)
 from opendirector.domain.projects import ProjectError
 from opendirector.integrations.fasth3 import reference_tags
 from opendirector.integrations.generation_errors import checked, protocol_failure, provider_failure, transport_failure
@@ -22,14 +28,21 @@ from opendirector.integrations.reference_inputs import image_type, reference_tex
 from opendirector.integrations.volcengine import VolcengineGeneration, bounded
 from opendirector.media.probe import require_ffprobe
 
-JOB_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,99}')
+JOB_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{0,90}')
 IMAGE_SUFFIXES = {'image/png': '.png', 'image/jpeg': '.jpg', 'image/webp': '.webp'}
 LIMITS = {'image': 9, 'video': 1, 'audio': 3}
 ACTIVE = {'queued', 'running', 'splicing'}
+JOB_IMAGES = 200
+# A row job whose service job never appears gives up once its lead has stopped, or after this long.
+FOLLOW_GRACE_SECONDS = 1800
 
 
 def _inputs_error(message):
     return ProjectError(message, 422, code='h3_long_video_inputs')
+
+
+def _board_error(message, status=422):
+    return ProjectError(message, status, code='h3_long_video_board')
 
 
 class H3LongVideoGeneration(VolcengineGeneration):
@@ -43,6 +56,13 @@ class H3LongVideoGeneration(VolcengineGeneration):
         self.validate(task['kind'], config)
         if task.get('videoMode', 'reference') != 'reference':
             raise _inputs_error('H3 长视频续写只支持参考模式：用图片、视频或音频作参考。')
+        params = task.get('parameters') or {}
+        if 'hop' in params:
+            self._row(project_id, task, f'第 {params["hop"]["index"] + 1} 行',
+                      require_image=complete and not params['hop']['hasVideo'])
+            return dict(profile='h3-long-video', hop=params['hop']['index'])
+        if 'board' in params:
+            return self._board_inputs(project_id, task, params['board'])
         files, sources, manifest, context = [], [], [], []
         counts = dict.fromkeys(LIMITS, 0)
         for blob, meta, kind in references(self.store, project_id, task['referenceIds']):
@@ -95,6 +115,80 @@ class H3LongVideoGeneration(VolcengineGeneration):
         return dict(profile='h3-long-video', storyboard=board, opening=opening, files=files, references=manifest,
                     hasVideo=bool(counts['video']))
 
+    def _row(self, project_id, row, label, *, require_image):
+        """One row's hop prompt with its own images numbered from <Picture 1>, and those images."""
+        images, sources, context = [], [], []
+        for blob, meta, kind in references(self.store, project_id, row['referenceIds']):
+            if kind == 'text':
+                context.append(reference_text(blob))
+                continue
+            if kind != 'image':
+                raise _board_error(f'{label}只接受分镜图和文本参考；参考视频和音频请连到成片节点。')
+            mime = image_type(blob)
+            if mime not in IMAGE_SUFFIXES:
+                raise _inputs_error('参考图片须为 PNG、JPEG 或 WebP。')
+            images.append((meta, blob, mime))
+            sources.append((meta, kind))
+        if len(images) > LIMITS['image']:
+            raise _board_error(f'{label}最多使用 {LIMITS["image"]} 张分镜图。')
+        if require_image and not images:
+            raise _board_error(f'{label}需要至少一张分镜图：生成分镜图后连到这一行的视频节点。')
+        tags = reference_tags(sources)
+        content = row.get('promptContent')
+        if content is None:
+            text = row['prompt']
+            hints = ''.join(f'\n{meta["name"]}：{tags[meta["id"]]}' for meta, _ in sources if tags[meta['id']] not in text)
+        else:
+            text = ''.join(part['text'] if part['type'] == 'text' else tags.get(part['assetId'], part['name'])
+                           for part in content)
+            hints = ''
+        prompt = (text + hints + ''.join('\n' + item for item in context)).strip()
+        if not prompt:
+            raise _board_error(f'{label}缺少视频提示词。')
+        return prompt, images
+
+    def _board_inputs(self, project_id, task, board):
+        """Segments of a board run: each row's hop prompt and the indexes of its own images."""
+        files, manifest, context = [], [], []
+        counts = dict.fromkeys(LIMITS, 0)
+        for blob, meta, kind in references(self.store, project_id, task['referenceIds']):
+            entry = dict(assetId=str(meta['id']), fingerprint=meta['fingerprint'], kind=kind, transmission='content')
+            if kind == 'text':
+                context.append(reference_text(blob))
+                manifest.append({**entry, 'role': 'text'})
+                continue
+            if kind not in {'video', 'audio'}:
+                raise _board_error('成片节点只接受参考视频、音频和文本参考；分镜图请连到各行的视频节点。')
+            counts[kind] += 1
+            files.append(('video' if kind == 'video' else 'audios', (meta['name'], blob, meta['type'])))
+            manifest.append({**entry, 'role': 'reference'})
+        if counts['video'] > LIMITS['video'] or counts['audio'] > LIMITS['audio']:
+            raise _board_error('成片节点最多使用 1 段参考视频和 3 段音频。')
+        if bool(counts['video']) != board['hasVideo']:
+            raise _board_error('参考视频已变化，请重新提交。')
+        uploads, index, segments, prompts, chosen = [], {}, [], {}, {}
+        extra = ''.join('\n' + item for item in context)
+        for row in board['rows']:
+            prompt, images = self._row(project_id, row, f'第 {row["hop"] + 1} 行', require_image=not board['hasVideo'])
+            ids = []
+            for meta, blob, mime in images:
+                key = str(meta['id'])
+                if key not in index:
+                    index[key] = len(uploads)
+                    uploads.append(('images', (f'image{len(uploads) + 1}{IMAGE_SUFFIXES[mime]}', blob, mime)))
+                    manifest.append(dict(assetId=key, fingerprint=meta['fingerprint'], kind='image', transmission='content',
+                                         role='reference'))
+                ids.append(key)
+            prompts[row['hop']] = (prompt + extra).strip()
+            chosen[row['hop']] = ids
+            segments.append({'duration': row_seconds(row['hop'], board['hasVideo']), 'prompt': prompts[row['hop']],
+                             'images': [index[key] for key in ids]})
+        if len(uploads) > JOB_IMAGES:
+            raise _board_error(f'一条长视频最多使用 {JOB_IMAGES} 张不同的分镜图。')
+        return dict(profile='h3-long-video', storyboard={'type': 'segments', 'segments': segments}, opening=None,
+                    files=files + uploads, uploads=uploads, imageIds=list(index), prompts=prompts, images=chosen,
+                    references=manifest, hasVideo=board['hasVideo'])
+
     @staticmethod
     def form(task, prepared):
         params = task['parameters']
@@ -102,9 +196,13 @@ class H3LongVideoGeneration(VolcengineGeneration):
         if ratio != 'auto' and ratio not in H3_LONG_VIDEO_RATIOS:
             raise ProjectError('H3 长视频续写不支持所选画幅比例。', 422, code='h3_long_video_output')
         board = prepared['storyboard']
-        fields = {'storyboard': json.dumps(board, ensure_ascii=False), 'duration': f'{float(params["duration"]):g}',
+        rows = params.get('board')
+        fields = {'storyboard': json.dumps(board, ensure_ascii=False), 'duration': '0' if rows else f'{float(params["duration"]):g}',
                   'seed': str(int(params['seed'])), 'aspect_ratio': ratio, 'slice_ref': 'true', 'auto_reroll': 'true',
-                  'break_cuts': 'storyboard' if board['type'] == 'storyboard' else 'auto' if prepared['hasVideo'] else 'off'}
+                  'break_cuts': 'off' if rows else 'storyboard' if board['type'] == 'storyboard' else 'auto' if prepared['hasVideo'] else 'off'}
+        if rows:
+            # Each row is one hop only while the service keeps the whole video one shot.
+            fields['id'] = rows['job']
         if prepared['opening']:
             fields['opening'] = prepared['opening']
         return fields, prepared['files']
@@ -123,37 +221,82 @@ class H3LongVideoGeneration(VolcengineGeneration):
         return httpx.AsyncClient(event_hooks=MODEL_HTTP_HOOKS, transport=self.transport, follow_redirects=False,
                                  trust_env=trust_environment(config['url'], config=config), timeout=timeout)
 
-    async def _json(self, client, config, method, suffix, stage, **kwargs):
+    async def _json(self, client, config, method, suffix, stage, *, missing=False, **kwargs):
         secrets = (config.get('apiKey', ''),)
         async with client.stream(method, self._base(config) + suffix, headers=auth_headers(config), **kwargs) as response:
+            if missing and response.status_code == 404:
+                return None
             value = json.loads(await bounded(response, stage=stage, secrets=secrets, limit=4 * 1024 * 1024))
         if not isinstance(value, dict):
             raise protocol_failure(stage)
         return value
 
+    @staticmethod
+    def _revision(value, stage, *, least=1):
+        if isinstance(value, bool) or not isinstance(value, int) or value < least:
+            raise protocol_failure(stage)
+        return value
+
+    async def _reroll(self, client, config, task, board, stage):
+        """Re-roll the board's service job from a hop with the rows' current prompts and images."""
+        prepared = await asyncio.to_thread(self.prepare_inputs, task['projectId'], task, config)
+        base = self._job_id(board['job'], stage)
+        suffix = '/api/jobs/' + quote(base, safe='')
+        indexes = {}
+        if prepared['uploads']:
+            value = await self._json(client, config, 'POST', suffix + '/images', stage, files=prepared['uploads'])
+            received = value.get('indices')
+            if (value.get('id') != base or not isinstance(received, list) or len(received) != len(prepared['uploads'])
+                    or any(isinstance(item, bool) or not isinstance(item, int) or item < 0 for item in received)):
+                raise protocol_failure(stage)
+            indexes = dict(zip(prepared['imageIds'], received))
+        body = {'hop': board['fromHop'], 'key': board['key'],
+                'prompts': {str(hop): prompt for hop, prompt in prepared['prompts'].items()},
+                'images': {str(hop): [indexes[key] for key in ids] for hop, ids in prepared['images'].items()}}
+        value = await self._json(client, config, 'POST', suffix + '/reroll', stage, json=body)
+        if value.get('id') != base or value.get('from_hop') != board['fromHop']:
+            raise protocol_failure(stage)
+        return attempt_id(base, self._revision(value.get('revision'), stage, least=2))
+
     async def generate(self, config, task, submitted, *, result_ready=None):
+        params = task['parameters']
+        if 'hop' in params:
+            return await self._follow(config, task, submitted)
+        board = params.get('board')
         stage = 'submit'
         try:
             self.validate(task['kind'], config)
             async with self._client(config, httpx.Timeout(600, connect=15)) as client:
                 external_id = task.get('externalTaskId')
                 if not external_id:
-                    prepared = await asyncio.to_thread(self.prepare_inputs, task['projectId'], task, config)
-                    fields, files = self.form(task, prepared)
-                    value = await self._json(client, config, 'POST', '/api/jobs', stage, data=fields, files=files)
-                    external_id = self._job_id(value.get('id'), stage)
+                    if board and not board['create']:
+                        external_id = await self._reroll(client, config, task, board, stage)
+                    else:
+                        prepared = await asyncio.to_thread(self.prepare_inputs, task['projectId'], task, config)
+                        fields, files = self.form(task, prepared)
+                        value = await self._json(client, config, 'POST', '/api/jobs', stage, data=fields, files=files)
+                        external_id = self._job_id(value.get('id'), stage)
+                        if board and external_id != board['job']:
+                            raise protocol_failure(stage)
                     await submitted(external_id)
                 stage = 'poll'
-                self._job_id(external_id, stage)
-                suffix = '/api/jobs/' + quote(external_id, safe='')
+                try:
+                    base, revision, hop = service_attempt(external_id)
+                except ProjectError:
+                    raise protocol_failure(stage) from None
+                if hop is not None:
+                    raise protocol_failure(stage)
+                revision = revision or 1
+                suffix = '/api/jobs/' + quote(base, safe='')
                 while True:
                     job = await self._retry_read(lambda: self._json(client, config, 'GET', suffix, stage))
-                    status = job.get('status')
-                    if job.get('id', external_id) != external_id:
+                    current, status = self._revision(job.get('revision'), stage, least=revision), job.get('status')
+                    if job.get('id', base) != base:
                         raise protocol_failure(stage)
-                    if status == 'completed':
-                        final = job.get('final')
-                        if not isinstance(final, str) or not re.fullmatch(r'final_v\d{1,6}\.mp4', final):
+                    if current > revision or status == 'completed':
+                        # A later re-roll can only start after this revision finished, so its file stays.
+                        final = f'final_v{revision}.mp4'
+                        if current == revision and job.get('final') != final:
                             raise protocol_failure(stage)
                         url = self._base(config) + suffix + '/file/' + final
                         if result_ready:
@@ -173,6 +316,75 @@ class H3LongVideoGeneration(VolcengineGeneration):
         except (ValueError, TypeError, KeyError, IndexError, AttributeError):
             raise protocol_failure(stage) from None
 
+    def _lead_stopped(self, task, lead_id):
+        lead = self.store.generation_task(task['projectId'], lead_id)
+        return lead['status'] in {'failed', 'cancelled', 'interrupted'} and not lead.get('externalTaskId')
+
+    async def _follow(self, config, task, submitted):
+        """Wait for one hop of the lead's revision and deliver the clip the service kept for it."""
+        hop = task['parameters']['hop']
+        base, index, key = self._job_id(hop['job'], 'poll'), hop['index'], hop.get('key')
+        stage = 'poll'
+        revision = None
+        if task.get('externalTaskId'):
+            try:
+                base, revision, attempt_hop = service_attempt(task['externalTaskId'])
+            except ProjectError:
+                raise protocol_failure(stage) from None
+            if attempt_hop != index:
+                raise protocol_failure(stage)
+            revision = revision or 1
+        elif not key:
+            revision = 1
+            await submitted(attempt_id(base, revision, index))
+        suffix = '/api/jobs/' + quote(base, safe='')
+        started = time.monotonic()
+        try:
+            async with self._client(config, httpx.Timeout(600, connect=15)) as client:
+                while True:
+                    job = await self._retry_read(lambda: self._json(client, config, 'GET', suffix, stage, missing=True))
+                    if job is not None and job.get('id', base) != base:
+                        raise protocol_failure(stage)
+                    if revision is None and job is not None:
+                        found = [item.get('revision') for item in job.get('rerolls') or [] if item.get('key') == key]
+                        if found:
+                            revision = self._revision(found[0], stage, least=2)
+                            await submitted(attempt_id(base, revision, index))
+                    if job is None or revision is None:
+                        if await asyncio.to_thread(self._lead_stopped, task, hop['lead']):
+                            raise _board_error('整条长视频没有提交成功，这一跳未生成；请处理成片节点的任务后重新生成。', 409)
+                        if time.monotonic() - started > FOLLOW_GRACE_SECONDS:
+                            raise _board_error('长时间未等到长视频任务提交，这一跳已停止等待。', 504)
+                        await asyncio.sleep(self.poll_interval)
+                        continue
+                    current = self._revision(job.get('revision'), stage, least=revision)
+                    slots = job.get('hops')
+                    if not isinstance(slots, list) or not 0 <= index < len(slots) or not isinstance(slots[index], dict):
+                        raise protocol_failure(stage)
+                    chosen = (slots[index].get('done') or {}).get(str(revision))
+                    if chosen is not None:
+                        attempt = self._revision(chosen, stage, least=0)
+                        stage = 'download'
+                        return 'mp4', await self._hop_clip(client, config, suffix, index, attempt)
+                    if current > revision or job.get('status') in {'failed', 'cancelled'}:
+                        raise provider_failure({'status': job.get('status') if current == revision else 'failed', 'id': base},
+                                               stage=stage, http_status=200, secrets=(config.get('apiKey', ''),),
+                                               expected_task_id=base)
+                    await asyncio.sleep(self.poll_interval)
+        except httpx.TimeoutException:
+            raise transport_failure(stage, timeout=True) from None
+        except httpx.HTTPError:
+            raise transport_failure(stage) from None
+        except (ValueError, TypeError, KeyError, IndexError, AttributeError):
+            raise protocol_failure(stage) from None
+
+    async def _hop_clip(self, client, config, suffix, index, attempt):
+        # The service keeps each try lossless and serves an H.264 copy for viewing.
+        async with client.stream('GET', self._base(config) + suffix + f'/hops/{index}/preview', params={'r': attempt},
+                                 headers=auth_headers(config)) as response:
+            return await bounded(response, stage='download', secrets=(config.get('apiKey', ''),),
+                                 limit=H3_LONG_VIDEO_RESULT_BYTES)
+
     async def resume_result(self, config, suffix, url):
         # The final file comes from the configured service itself, never another host.
         if not isinstance(url, str) or urlsplit(url).netloc != urlsplit(config['url']).netloc:
@@ -188,10 +400,15 @@ class H3LongVideoGeneration(VolcengineGeneration):
             raise transport_failure('download') from None
 
     async def cancel(self, config, external_id):
-        self._job_id(external_id, 'cancel')
+        try:
+            base, _, hop = service_attempt(external_id)
+        except ProjectError:
+            raise protocol_failure('cancel') from None
+        if hop is not None:
+            return  # A row job only waits for its hop; the board's job owns the service job.
         try:
             async with self._client(config, 15) as client:
-                async with client.stream('POST', self._base(config) + '/api/jobs/' + quote(external_id, safe='') + '/cancel',
+                async with client.stream('POST', self._base(config) + '/api/jobs/' + quote(base, safe='') + '/cancel',
                                          headers=auth_headers(config)) as response:
                     await checked(response, stage='cancel', secrets=(config.get('apiKey', ''),))
         except httpx.TimeoutException:

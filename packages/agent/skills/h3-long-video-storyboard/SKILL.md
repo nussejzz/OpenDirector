@@ -19,6 +19,33 @@ receives exactly one prompt. The node prompt decides which prompt each hop gets:
   video: the service writes every hop as "follow `<Video 1>` frame for frame" and
   reuses its soundtrack. It is rejected without a reference video.
 
+## Long-video boards
+
+When the user wants storyboard images per shot, wants to review the video hop by
+hop, or will edit and regenerate single hops, lay the story out as a board
+instead of one JSON prompt. Run `longVideo.createBoard` with one row per hop:
+
+- `rows[].videoPrompt` is that hop's segment prompt, written by the rules below.
+  `<Picture n>` means the n-th image connected to that row's hop node; numbering
+  restarts in every row. With a reference video on the final node, `<Video 1>` is
+  that hop's slice of it.
+- `rows[].imagePrompt` (optional) is an H3-Image prompt for the hop's storyboard
+  image: the key frame of that hop, restating style, setting, lighting and each
+  character's look. It becomes an editable prompt card connected to an image node
+  that is connected to the hop node.
+- The row count sets the length; every row has its hop's length (table below).
+  At most 28 image-only rows or 70 rows with a reference video (about 5 minutes).
+- `referenceItemIds` lists the canvas reference video and audio nodes for the
+  final node. Storyboard images belong to rows, never to the final node.
+
+Then generate the rows' image nodes and let the user choose: the images connected
+to a row's hop node are the ones that hop uses (up to 9). Generate the final node
+to run every row; each hop's clip lands on its row's hop node as soon as the
+service finishes it, and the spliced video lands on the final node. To change hop
+k, edit row k's prompt card, images or video prompt, then generate row k's hop
+node: hop k and every later hop are regenerated, earlier hops are kept. Adding or
+removing rows, or the reference video, needs a new run from the final node.
+
 ## Output format
 
 The node prompt is one JSON object, in either form:

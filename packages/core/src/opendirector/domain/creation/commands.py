@@ -295,6 +295,34 @@ class ReferenceRemove(Contract):
     referenceId: UUID = Field(description='Generation reference ID.')
 
 
+class LongVideoBoardRow(Contract):
+    videoPrompt: str = Field(min_length=1, max_length=PROMPT_MAX_LENGTH,
+        description="This hop's video prompt. Write <Picture n> for the n-th image connected to this row's hop node.")
+    imagePrompt: str | None = Field(default=None, min_length=1, max_length=PROMPT_MAX_LENGTH,
+        description="Storyboard image prompt. Adds an editable prompt card and an image node connected to this row's hop node.")
+    title: str | None = Field(default=None, min_length=1, max_length=80, description='Row title; defaults to the row number and time span.')
+
+
+class LongVideoBoardCreate(Contract):
+    title: str = Field(min_length=1, max_length=120, description='Board title.')
+    videoModelConfigId: UUID = Field(description='H3 long-video continuation (ref2va-long) configuration for the final node and every hop node.')
+    imageModelConfigId: UUID | None = Field(default=None, description='Image configuration for the storyboard images; required when a row has imagePrompt.')
+    aspectRatio: Literal['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'] = Field(default='16:9', description='Canvas ratio of the video and the storyboard images.')
+    referenceItemIds: tuple[UUID, ...] = Field(default=(), max_length=4,
+        description='Canvas video or audio nodes the final node references: at most one reference video and three audio tracks. '
+                    'With a reference video every hop is 4.25 s (the first 5.17 s); otherwise 10.625 s (the first 11.54 s).')
+    rows: tuple[LongVideoBoardRow, ...] = Field(min_length=1, max_length=70, description='One row per hop, in playback order.')
+    position: Point | None = Field(default=None, description='Absolute canvas position of the board; defaults to below the existing items.')
+    locale: Literal['zh-CN', 'en-US'] = Field(default='zh-CN', description='Language of the default titles.')
+
+    @model_validator(mode='after')
+    def image_model(self):
+        unique(self.referenceItemIds, 'long-video reference items')
+        if self.imageModelConfigId is None and any(row.imagePrompt for row in self.rows):
+            raise ValueError('Rows with imagePrompt require imageModelConfigId')
+        return self
+
+
 class GenerationSubmit(Contract):
     specId: UUID = Field(description='Include its current generation_spec revision in expectedVersions.',
         json_schema_extra={'x-version-object-type': 'generation_spec'})
@@ -425,6 +453,8 @@ _COMMANDS = (
     ('AssetDeleteCommand', 'asset.delete', AssetDelete, 'Delete assets after an impact preview.'),
     ('CanvasCreateGenerationCommand', 'canvas.createGeneration', CanvasCreateGeneration, 'Create a visible generation node and references atomically, preserving canvas source connections, including pinned ones.'),
     ('GroupSavePlanCommand', 'group.saveRunPlan', GroupPlanDraft, 'Save a draft segment plan.'),
+    ('LongVideoBoardCreateCommand', 'longVideo.createBoard', LongVideoBoardCreate,
+     'Create a long-video board: a final-video node and one row per hop with its image prompt, image and hop video nodes.'),
     ('GroupPublishRunCommand', 'group.publishRun', GroupPlanDraft, 'Publish the segment plan as a Markdown canvas node.'),
     ('CanvasShowCommand', 'canvas.show', CanvasShow, 'Create or restore a canvas display item.'),
     ('CanvasMoveCommand', 'canvas.move', CanvasMove, 'Move one or more canvas items.'),
@@ -508,7 +538,7 @@ from opendirector.domain.timeline_errors import TimelineIssueCode
 IssueCode = Literal[TimelineIssueCode, 'invalid_input', 'revision_conflict', 'role_restricted', 'canvas_run_layout_group', 'canvas_run_layout_conflict', 'canvas_run_layout_extent', 'canvas_run_layout_shared_object', 'missing_object', 'reference_invalid', 'image_quality_unsupported',
                     'bigmodel_video_model', 'bigmodel_video_output', 'bigmodel_video_image',
                     'bigmodel_video_frames', 'bigmodel_video_prompt', 'bigmodel_video_cancel',
-                    'h3_long_video_model', 'h3_long_video_output', 'h3_long_video_inputs', 'h3_long_video_storyboard',
+                    'h3_long_video_model', 'h3_long_video_output', 'h3_long_video_inputs', 'h3_long_video_storyboard', 'h3_long_video_board',
                     'kling_model', 'kling_mode', 'kling_image', 'kling_frames', 'kling_prompt', 'kling_aspect', 'kling_output', 'kling_cancel',
                     'higgsfield_model', 'higgsfield_key', 'higgsfield_output', 'higgsfield_parameters', 'higgsfield_mode',
                     'higgsfield_image', 'higgsfield_format', 'higgsfield_media_size', 'higgsfield_duration',

@@ -7,6 +7,7 @@ from opendirector.application.creation_assets import CreationAssets
 from opendirector.application.creation_canvas import CreationCanvas
 from opendirector.application.creation_history import CreationHistory
 from opendirector.application.creation_segment_run_publication import publish_segment_plan, save_segment_plan
+from opendirector.application.long_video_board import create_board
 from opendirector.domain.creation.project import ProjectSnapshot
 from opendirector.domain.projects import ProjectError, project_name
 from opendirector.ports.dispatch import register_command_dispatcher
@@ -32,6 +33,8 @@ class CreationCommands:
             return save_segment_plan(projects, command, session=session, source=source)
         if command.type == 'group.publishRun':
             return publish_segment_plan(projects, command, session=session, source=source)
+        if command.type == 'longVideo.createBoard':
+            return create_board(projects, command, session=session, source=source)
         if command.type == 'project.create':
             return projects._create(command, source)
         if command.type in _HISTORY_COMMANDS:

@@ -239,6 +239,19 @@ class GroupAssembly(Contract):
         return self
 
 
+class LongVideoGroup(Contract):
+    """Marks a long-video board group, or one of its rows: one hop of the chain the board generates."""
+    role: Literal['board', 'row'] = Field(description='board holds the final-video node and the rows; row holds one hop.')
+    hop: Annotated[int, Field(ge=0, le=99, strict=True)] | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Hop index of a row, counted from 0 in playback order; omitted for the board.')
+
+    @model_validator(mode='after')
+    def row_hop(self):
+        if (self.role == 'row') != (self.hop is not None):
+            raise ValueError('A long-video row names its hop; a board does not')
+        return self
+
+
 class GroupCanvasItem(CanvasItemBase):
     kind: Literal['group'] = Field(description='Business object or media type.')
     autoLayout: Literal['run', 'pipeline'] | None = Field(default=None, exclude_if=lambda value: value is None,
@@ -257,6 +270,8 @@ class GroupCanvasItem(CanvasItemBase):
         description='Editable notes accompanying the Run plan.')
     assembly: GroupAssembly | None = Field(default=None, exclude_if=lambda value: value is None,
         description='Optional frame-accurate assembly after the group generation run.')
+    longVideo: LongVideoGroup | None = Field(default=None, exclude_if=lambda value: value is None,
+        description="Long-video board or row. Generating the board's final-video node runs every row; generating a row's hop node regenerates that hop and every later one.")
     binding: ContainerBinding = Field(default_factory=lambda: ContainerBinding(role='container'), description='Business object displayed by this canvas item.')
 
     @model_validator(mode='after')

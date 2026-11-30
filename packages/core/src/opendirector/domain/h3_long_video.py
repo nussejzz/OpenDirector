@@ -6,6 +6,7 @@ every hop or a storyboard object the service plans its hops from.
 """
 import json
 import math
+import re
 
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.rule_facts import LONG_VIDEO_SECONDS_MAX
@@ -13,11 +14,13 @@ from opendirector.domain.rule_facts import LONG_VIDEO_SECONDS_MAX
 H3_LONG_VIDEO_MODEL = 'ref2va-long'
 H3_LONG_VIDEO_RESOLUTION = '768P'
 H3_LONG_VIDEO_RATIOS = ('16:9', '9:16', '1:1', '4:3', '3:4', '21:9')
-H3_LONG_VIDEO_SECONDS = (5, LONG_VIDEO_SECONDS_MAX)
+# Capabilities reach down to one continuation hop with a reference video (4.25 s); a whole job starts at 5 s.
+H3_LONG_VIDEO_SECONDS = (4, LONG_VIDEO_SECONDS_MAX)
+H3_LONG_VIDEO_JOB_SECONDS = (5, LONG_VIDEO_SECONDS_MAX)
 # A five-minute 768P splice is about 150–200 MB at measured bitrates; the cap leaves room for busy footage.
 H3_LONG_VIDEO_RESULT_BYTES = 512 * 1024 * 1024
 H3_LONG_VIDEO_DEFAULT_SECONDS = 30
-H3_LONG_VIDEO_DURATION_STOPS = (5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240, LONG_VIDEO_SECONDS_MAX)
+H3_LONG_VIDEO_DURATION_STOPS = (4, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240, LONG_VIDEO_SECONDS_MAX)
 # The service offsets each hop's seed by 10007·k and each re-roll by 1000003·r.
 H3_LONG_VIDEO_SEED_LIMIT = 2 ** 30
 STORYBOARD_TYPES = ('single', 'segments', 'storyboard')
@@ -171,7 +174,7 @@ def h3_long_video_parameters(config, intent, prompt, seed, *, has_video=False):
     request = parse_storyboard(prompt)
     total = request['total']
     seconds = total if total is not None else intent.get('durationSeconds') or caps['defaultDuration']
-    low, high = H3_LONG_VIDEO_SECONDS
+    low, high = H3_LONG_VIDEO_JOB_SECONDS
     if not low <= seconds <= high:
         raise ProjectError(f'H3 长视频续写当前支持 {low}–{high} 秒，所选或分镜给出的总时长为 {seconds:g} 秒。',
                            422, code='h3_long_video_output')
@@ -188,3 +191,69 @@ def h3_long_video_parameters(config, intent, prompt, seed, *, has_video=False):
     seed = request['seed'] if request['seed'] is not None else seed % H3_LONG_VIDEO_SEED_LIMIT
     return dict(duration=seconds, aspect_ratio=ratio, resolution=H3_LONG_VIDEO_RESOLUTION, seed=seed,
                 storyboard_type=request['storyboard']['type'])
+
+
+
+# A board is one long video laid out as rows, one row per hop. The service plans
+# hops from the total length, so every row has the length of its hop: the first
+# hop of the chain, then the new frames of each continuation (a 22-frame overlap
+# with the previous hop is generated again and hidden by the splice).
+H3_LONG_VIDEO_FPS = 24
+H3_LONG_VIDEO_HOP_FRAMES = {False: (277, 255), True: (124, 102)}
+
+
+def row_seconds(hop, has_video):
+    first, step = H3_LONG_VIDEO_HOP_FRAMES[bool(has_video)]
+    return (first if hop == 0 else step) / H3_LONG_VIDEO_FPS
+
+
+def board_seconds(rows, has_video):
+    first, step = H3_LONG_VIDEO_HOP_FRAMES[bool(has_video)]
+    return (first + step * (rows - 1)) / H3_LONG_VIDEO_FPS
+
+
+def board_row_limit(has_video):
+    first, step = H3_LONG_VIDEO_HOP_FRAMES[bool(has_video)]
+    return 1 + (H3_LONG_VIDEO_JOB_SECONDS[1] * H3_LONG_VIDEO_FPS - first) // step
+
+
+# Every attempt on one service job shares the job's ID. A re-roll adds the
+# revision it produced and a hop result adds its hop: ``od_….r2.h5``.
+_ATTEMPT = re.compile(r'(?P<job>[A-Za-z0-9][A-Za-z0-9_-]{0,90})(?:\.r(?P<revision>[1-9]\d{0,5}))?(?:\.h(?P<hop>\d{1,3}))?')
+
+
+def service_attempt(external_id):
+    """(service job ID, revision or None, hop or None) of an attempt's external ID."""
+    match = _ATTEMPT.fullmatch(external_id or '')
+    if not match:
+        raise ProjectError('长视频任务编号无效。', 422, code='h3_long_video_inputs')
+    return (match['job'], int(match['revision']) if match['revision'] else None,
+            int(match['hop']) if match['hop'] is not None else None)
+
+
+def attempt_id(job, revision, hop=None):
+    value = job if revision == 1 and hop is None else f'{job}.r{revision}'
+    return value if hop is None else f'{value}.h{hop}'
+
+
+def board_parameters(config, intent, seeded, seed):
+    """A board run's request: the lead's whole length and seed, or one row's hop length."""
+    caps = config.get('videoCapabilities') or h3_long_video_capabilities(config['modelId'])
+    validate_h3_long_video_outputs(caps)
+    if intent.get('videoMode', 'reference') != 'reference':
+        raise ProjectError('H3 长视频续写只支持参考模式：用图片、视频或音频作参考。', 422, code='h3_long_video_inputs')
+    if intent.get('resolution', 'auto') not in ('auto', H3_LONG_VIDEO_RESOLUTION):
+        raise _output_error()
+    ratio = intent.get('aspectRatio')
+    ratio = 'auto' if ratio in (None, 'auto', 'adaptive') else ratio
+    if ratio not in ('auto', *H3_LONG_VIDEO_RATIOS):
+        raise _output_error()
+    if 'hop' in seeded:
+        hop = seeded['hop']
+        return dict(duration=row_seconds(hop['index'], hop['hasVideo']), aspect_ratio=ratio,
+                    resolution=H3_LONG_VIDEO_RESOLUTION, hop=hop)
+    board = seeded['board']
+    # A re-roll continues the service job, which keeps the seed it was created with.
+    seed = board['seed'] if board.get('seed') is not None else seed % H3_LONG_VIDEO_SEED_LIMIT
+    return dict(duration=board_seconds(board['count'], board['hasVideo']), aspect_ratio=ratio,
+                resolution=H3_LONG_VIDEO_RESOLUTION, seed=seed, storyboard_type='segments', board={**board, 'seed': seed})

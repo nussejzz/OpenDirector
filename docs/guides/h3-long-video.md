@@ -83,6 +83,26 @@ Long image-only chains drift from hop to hop: measured saturation drops about 17
 
 The request also fixes these settings: references are sliced per hop (`slice_ref`), and a hop that shows an unexpected hard cut is re-rolled automatically (`auto_reroll`). `break_cuts` is `storyboard` for a timed storyboard, `auto` when there is a reference video, and `off` otherwise.
 
+## Long-video boards
+
+To review a video hop by hop, give each shot its own storyboard images, or change one hop only, use a board instead of one JSON prompt. The `longVideo.createBoard` command, which the agent can run directly, creates a board group:
+
+- At the top is the **final-video node**. Connect the reference video and audio to it. Generating it runs the whole video from the first hop, and the spliced video lands on it.
+- Below it, **each row is one hop**. From left to right a row holds:
+  - an editable image-prompt card;
+  - a storyboard image node (H3-Image) connected to that card, which can generate several images;
+  - the hop's **video node**. Its prompt is the hop's video prompt, and the images connected to it are the hop's references, up to 9. Images that are not connected are not used.
+
+The row count sets the length, and each row lasts one hop (see the table above). A board holds at most 28 image-only rows, or 70 rows with a reference video, about 5 minutes. In a row's prompt, `<Picture n>` is the n-th image connected to that row's video node, numbered from 1 in every row. With a reference video, `<Video 1>` is the hop's slice of it.
+
+How generation works:
+
+- Generating the final node accepts a lead job and one job per row together. As soon as the service finishes a hop, its clip lands on that row's video node; you do not wait for the whole video.
+- To change hop k, edit row k's image prompt, storyboard images or video prompt, then generate row k's video node. Each hop continues from the one before it, so hop k and every later hop are regenerated and the earlier hops are kept. Every regeneration is kept as a new version of the node.
+- After adding or removing rows, or changing the reference video, generate the whole video again from the final node. A row cannot be regenerated while the whole video is still running.
+
+A board needs these service endpoints: a client-chosen job ID, images per segment, adding images to an existing job, a hop re-roll with an idempotency key that can also change prompts and images, the try each revision kept for every hop, and a preview of each hop.
+
 ## Execution and recovery
 
 - The adapter calls `POST /api/jobs` once, saves the job ID the service returns, and polls `GET /api/jobs/{id}`. After a restart it keeps polling the same job and does not submit again.
@@ -95,12 +115,13 @@ The request also fixes these settings: references are sliced per hop (`slice_ref
 
 - One long video can be at most 512 MB; at measured bitrates, a five-minute 768P video is about 150–200 MB. Results from every other model stay limited to 50 MB, and their durations to 60 seconds.
 - The video is held in memory while it downloads and saves. A long job takes a long time on the service, and OpenDirector keeps polling until it ends.
-- Service features such as re-rolling one hop or viewing individual hops are not part of OpenDirector; use the service's own page for them.
+- A hop's video node keeps the service's H.264 preview (CRF 20); the service splices the final video from the lossless hops.
+- Cancelling a row's job only stops waiting for that hop; cancel the final node's job to stop the whole video.
 
 Protocol tests use mocked HTTP and real image and video bytes:
 
 ```sh
-.venv/bin/python -m pytest tests/test_h3_long_video.py -q
+.venv/bin/python -m pytest tests/test_h3_long_video.py tests/test_h3_long_video_board.py -q
 node --test tests/providerPresets.test.ts
 ```
 

@@ -70,6 +70,7 @@ GROUP_HELP = {
     "motion": "Inspect skills, inspect or edit scenes, preview frames and render Web Motion documents.",
     "pipeline": "Plan, run, pause, resume, cancel and retry canvas Pipelines.",
     "group": "Save and publish segment run plans.",
+    "long-video": "Lay out long-video boards: one row per hop of a long video.",
     "history": "Undo or redo reversible project operations.",
     "creation": "Apply multiple project operations atomically.",
 }

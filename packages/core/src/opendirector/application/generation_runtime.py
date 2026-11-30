@@ -18,10 +18,15 @@ def _self_hosted_video(task):
     return task['kind'] == 'video' and (task.get('protocol') == 'vllm_omni' or profile.startswith('vllm-omni-h3'))
 
 
+def _long_video(task):
+    """Long-video jobs only poll a service that queues its own work; a board run's jobs wait together."""
+    return task['kind'] == 'video' and task.get('protocol') == 'h3_long_video'
+
+
 def _execution_timeout(task):
     if task['kind'] == 'audio' and (task.get('referenceInputs') or {}).get('profile') == 'seed-audio':
         return 3600
-    return 4 * 3600 if _self_hosted_video(task) else 1800
+    return 12 * 3600 if _long_video(task) else 4 * 3600 if _self_hosted_video(task) else 1800
 
 
 @dataclass
@@ -177,7 +182,7 @@ class GenerationRuntime(ABC):
                             if _self_hosted_video(task) else nullcontext())
             # Wait outside the global worker limit and execution timeout. A
             # queued task remains a proven checkpoint before remote submission.
-            async with remote_limit, self.limit, asyncio.timeout(_execution_timeout(task)):
+            async with remote_limit, nullcontext() if _long_video(task) else self.limit, asyncio.timeout(_execution_timeout(task)):
                 task.update(status="running", resumeAllowed=False, error=None, errorDetails=None)
                 await save()
                 asset = await asyncio.to_thread(self._result_asset, task, pinned)

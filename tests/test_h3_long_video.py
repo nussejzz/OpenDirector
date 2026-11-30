@@ -90,7 +90,7 @@ def test_model_configuration_and_service_limits(tmp_path):
     assert caps['outputs'][0]['durations'] == list(H3_LONG_VIDEO_DURATION_STOPS) and H3_LONG_VIDEO_DURATION_STOPS[-1] == 300
     with pytest.raises(ProjectError):
         configs.save('video', BASE, 'ref2va', '', connection_type='self_hosted', protocol='h3_long_video')
-    for outputs in ([{'resolution': '1080P', 'durations': [10]}], [{'resolution': '768P', 'durations': [4]}],
+    for outputs in ([{'resolution': '1080P', 'durations': [10]}], [{'resolution': '768P', 'durations': [3]}],
                     [{'resolution': '768P', 'durations': [301]}]):
         with pytest.raises(ProjectError):
             configs.save('video', BASE, 'ref2va-long', '', connection_type='self_hosted', protocol='h3_long_video',
@@ -182,6 +182,13 @@ def test_storyboard_text_parses_the_same_before_and_after_reference_rendering():
                {'type': 'reference', 'assetId': 'a', 'name': '柴犬 "主角"'}, {'type': 'text', 'text': ' 煮面"}]}'}]
     value = parse_storyboard(storyboard_text('', content))
     assert value['storyboard']['type'] == 'segments' and value['total'] == 6
+
+
+def test_a_whole_job_still_starts_at_five_seconds():
+    # One continuation hop with a reference video is 4.25 s, so capabilities reach 4 s; a job does not.
+    with pytest.raises(ProjectError) as raised:
+        h3_long_video_parameters(CONFIG, {'videoMode': 'reference', 'durationSeconds': 4.5}, '跳舞', 1)
+    assert raised.value.code == 'h3_long_video_output'
 
 
 def test_parameters_fix_length_ratio_and_a_service_seed():

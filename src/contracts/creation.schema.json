@@ -4782,6 +4782,7 @@
               "h3_long_video_output",
               "h3_long_video_inputs",
               "h3_long_video_storyboard",
+              "h3_long_video_board",
               "kling_model",
               "kling_mode",
               "kling_image",
@@ -5138,6 +5139,7 @@
                 "job.cancel": "#/$defs/JobCancelCommand",
                 "job.checkpoint": "#/$defs/JobCheckpointCommand",
                 "job.recover": "#/$defs/JobRecoverCommand",
+                "longVideo.createBoard": "#/$defs/LongVideoBoardCreateCommand",
                 "pipeline.adopt": "#/$defs/PipelineAdoptCommand",
                 "pipeline.cancel": "#/$defs/PipelineCancelCommand",
                 "pipeline.pause": "#/$defs/PipelinePauseCommand",
@@ -5192,6 +5194,9 @@
               },
               {
                 "$ref": "#/$defs/GroupSavePlanCommand"
+              },
+              {
+                "$ref": "#/$defs/LongVideoBoardCreateCommand"
               },
               {
                 "$ref": "#/$defs/GroupPublishRunCommand"
@@ -7401,6 +7406,18 @@
             ],
             "default": null,
             "description": "Optional frame-accurate assembly after the group generation run."
+          },
+          "longVideo": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/LongVideoGroup"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Long-video board or row. Generating the board's final-video node runs every row; generating a row's hop node regenerates that hop and every later one."
           },
           "binding": {
             "$ref": "#/$defs/ContainerBinding",
@@ -9768,6 +9785,243 @@
           "data"
         ],
         "title": "LayerDocument",
+        "type": "object"
+      },
+      "LongVideoBoardCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "description": "Board title.",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          },
+          "videoModelConfigId": {
+            "description": "H3 long-video continuation (ref2va-long) configuration for the final node and every hop node.",
+            "format": "uuid",
+            "title": "Videomodelconfigid",
+            "type": "string"
+          },
+          "imageModelConfigId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Image configuration for the storyboard images; required when a row has imagePrompt.",
+            "title": "Imagemodelconfigid"
+          },
+          "aspectRatio": {
+            "default": "16:9",
+            "description": "Canvas ratio of the video and the storyboard images.",
+            "enum": [
+              "16:9",
+              "9:16",
+              "1:1",
+              "4:3",
+              "3:4",
+              "21:9"
+            ],
+            "title": "Aspectratio",
+            "type": "string"
+          },
+          "referenceItemIds": {
+            "default": [],
+            "description": "Canvas video or audio nodes the final node references: at most one reference video and three audio tracks. With a reference video every hop is 4.25 s (the first 5.17 s); otherwise 10.625 s (the first 11.54 s).",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 4,
+            "title": "Referenceitemids",
+            "type": "array"
+          },
+          "rows": {
+            "description": "One row per hop, in playback order.",
+            "items": {
+              "$ref": "#/$defs/LongVideoBoardRow"
+            },
+            "maxItems": 70,
+            "minItems": 1,
+            "title": "Rows",
+            "type": "array"
+          },
+          "position": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Point"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Absolute canvas position of the board; defaults to below the existing items."
+          },
+          "locale": {
+            "default": "zh-CN",
+            "description": "Language of the default titles.",
+            "enum": [
+              "zh-CN",
+              "en-US"
+            ],
+            "title": "Locale",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "videoModelConfigId",
+          "rows"
+        ],
+        "title": "LongVideoBoardCreate",
+        "type": "object"
+      },
+      "LongVideoBoardCreateCommand": {
+        "additionalProperties": false,
+        "description": "Create a long-video board: a final-video node and one row per hop with its image prompt, image and hop video nodes.",
+        "properties": {
+          "commandId": {
+            "description": "Stable command ID for idempotent replay.",
+            "format": "uuid",
+            "title": "Commandid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "longVideo.createBoard",
+            "description": "Command discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "expectedVersions": {
+            "default": [],
+            "description": "Current versions of mutated existing objects; payload revision fields do not replace these.",
+            "items": {
+              "$ref": "#/$defs/ObjectVersion"
+            },
+            "title": "Expectedversions",
+            "type": "array"
+          },
+          "expectedPreview": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fingerprint of the confirmed impact preview.",
+            "title": "Expectedpreview"
+          },
+          "payload": {
+            "$ref": "#/$defs/LongVideoBoardCreate",
+            "description": "Create a long-video board: a final-video node and one row per hop with its image prompt, image and hop video nodes."
+          }
+        },
+        "required": [
+          "commandId",
+          "projectId",
+          "type",
+          "payload"
+        ],
+        "title": "LongVideoBoardCreateCommand",
+        "type": "object"
+      },
+      "LongVideoBoardRow": {
+        "additionalProperties": false,
+        "properties": {
+          "videoPrompt": {
+            "description": "This hop's video prompt. Write <Picture n> for the n-th image connected to this row's hop node.",
+            "maxLength": 20000,
+            "minLength": 1,
+            "title": "Videoprompt",
+            "type": "string"
+          },
+          "imagePrompt": {
+            "anyOf": [
+              {
+                "maxLength": 20000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Storyboard image prompt. Adds an editable prompt card and an image node connected to this row's hop node.",
+            "title": "Imageprompt"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Row title; defaults to the row number and time span.",
+            "title": "Title"
+          }
+        },
+        "required": [
+          "videoPrompt"
+        ],
+        "title": "LongVideoBoardRow",
+        "type": "object"
+      },
+      "LongVideoGroup": {
+        "additionalProperties": false,
+        "description": "Marks a long-video board group, or one of its rows: one hop of the chain the board generates.",
+        "properties": {
+          "role": {
+            "description": "board holds the final-video node and the rows; row holds one hop.",
+            "enum": [
+              "board",
+              "row"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "hop": {
+            "anyOf": [
+              {
+                "maximum": 99,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Hop index of a row, counted from 0 in playback order; omitted for the board.",
+            "title": "Hop"
+          }
+        },
+        "required": [
+          "role"
+        ],
+        "title": "LongVideoGroup",
         "type": "object"
       },
       "MaskStroke": {
@@ -20191,6 +20445,7 @@
             "job.cancel": "#/$defs/JobCancelCommand",
             "job.checkpoint": "#/$defs/JobCheckpointCommand",
             "job.recover": "#/$defs/JobRecoverCommand",
+            "longVideo.createBoard": "#/$defs/LongVideoBoardCreateCommand",
             "pipeline.adopt": "#/$defs/PipelineAdoptCommand",
             "pipeline.cancel": "#/$defs/PipelineCancelCommand",
             "pipeline.pause": "#/$defs/PipelinePauseCommand",
@@ -20245,6 +20500,9 @@
           },
           {
             "$ref": "#/$defs/GroupSavePlanCommand"
+          },
+          {
+            "$ref": "#/$defs/LongVideoBoardCreateCommand"
           },
           {
             "$ref": "#/$defs/GroupPublishRunCommand"
@@ -25476,6 +25734,7 @@
               "h3_long_video_output",
               "h3_long_video_inputs",
               "h3_long_video_storyboard",
+              "h3_long_video_board",
               "kling_model",
               "kling_mode",
               "kling_image",
@@ -25834,6 +26093,7 @@
                 "job.cancel": "#/$defs/JobCancelCommand",
                 "job.checkpoint": "#/$defs/JobCheckpointCommand",
                 "job.recover": "#/$defs/JobRecoverCommand",
+                "longVideo.createBoard": "#/$defs/LongVideoBoardCreateCommand",
                 "pipeline.adopt": "#/$defs/PipelineAdoptCommand",
                 "pipeline.cancel": "#/$defs/PipelineCancelCommand",
                 "pipeline.pause": "#/$defs/PipelinePauseCommand",
@@ -25888,6 +26148,9 @@
               },
               {
                 "$ref": "#/$defs/GroupSavePlanCommand"
+              },
+              {
+                "$ref": "#/$defs/LongVideoBoardCreateCommand"
               },
               {
                 "$ref": "#/$defs/GroupPublishRunCommand"
@@ -28167,6 +28430,18 @@
             ],
             "default": null,
             "description": "Optional frame-accurate assembly after the group generation run."
+          },
+          "longVideo": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/LongVideoGroup"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Long-video board or row. Generating the board's final-video node runs every row; generating a row's hop node regenerates that hop and every later one."
           },
           "binding": {
             "$ref": "#/$defs/ContainerBinding",
@@ -30650,6 +30925,252 @@
           "data"
         ],
         "title": "LayerDocument",
+        "type": "object"
+      },
+      "LongVideoBoardCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "description": "Board title.",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          },
+          "videoModelConfigId": {
+            "description": "H3 long-video continuation (ref2va-long) configuration for the final node and every hop node.",
+            "format": "uuid",
+            "title": "Videomodelconfigid",
+            "type": "string"
+          },
+          "imageModelConfigId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Image configuration for the storyboard images; required when a row has imagePrompt.",
+            "title": "Imagemodelconfigid"
+          },
+          "aspectRatio": {
+            "default": "16:9",
+            "description": "Canvas ratio of the video and the storyboard images.",
+            "enum": [
+              "16:9",
+              "9:16",
+              "1:1",
+              "4:3",
+              "3:4",
+              "21:9"
+            ],
+            "title": "Aspectratio",
+            "type": "string"
+          },
+          "referenceItemIds": {
+            "default": [],
+            "description": "Canvas video or audio nodes the final node references: at most one reference video and three audio tracks. With a reference video every hop is 4.25 s (the first 5.17 s); otherwise 10.625 s (the first 11.54 s).",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 4,
+            "title": "Referenceitemids",
+            "type": "array"
+          },
+          "rows": {
+            "description": "One row per hop, in playback order.",
+            "items": {
+              "$ref": "#/$defs/LongVideoBoardRow"
+            },
+            "maxItems": 70,
+            "minItems": 1,
+            "title": "Rows",
+            "type": "array"
+          },
+          "position": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Point"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Absolute canvas position of the board; defaults to below the existing items."
+          },
+          "locale": {
+            "default": "zh-CN",
+            "description": "Language of the default titles.",
+            "enum": [
+              "zh-CN",
+              "en-US"
+            ],
+            "title": "Locale",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "videoModelConfigId",
+          "imageModelConfigId",
+          "aspectRatio",
+          "referenceItemIds",
+          "rows",
+          "position",
+          "locale"
+        ],
+        "title": "LongVideoBoardCreate",
+        "type": "object"
+      },
+      "LongVideoBoardCreateCommand": {
+        "additionalProperties": false,
+        "description": "Create a long-video board: a final-video node and one row per hop with its image prompt, image and hop video nodes.",
+        "properties": {
+          "commandId": {
+            "description": "Stable command ID for idempotent replay.",
+            "format": "uuid",
+            "title": "Commandid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "longVideo.createBoard",
+            "description": "Command discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "expectedVersions": {
+            "default": [],
+            "description": "Current versions of mutated existing objects; payload revision fields do not replace these.",
+            "items": {
+              "$ref": "#/$defs/ObjectVersion"
+            },
+            "title": "Expectedversions",
+            "type": "array"
+          },
+          "expectedPreview": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fingerprint of the confirmed impact preview.",
+            "title": "Expectedpreview"
+          },
+          "payload": {
+            "$ref": "#/$defs/LongVideoBoardCreate",
+            "description": "Create a long-video board: a final-video node and one row per hop with its image prompt, image and hop video nodes."
+          }
+        },
+        "required": [
+          "commandId",
+          "projectId",
+          "type",
+          "expectedVersions",
+          "expectedPreview",
+          "payload"
+        ],
+        "title": "LongVideoBoardCreateCommand",
+        "type": "object"
+      },
+      "LongVideoBoardRow": {
+        "additionalProperties": false,
+        "properties": {
+          "videoPrompt": {
+            "description": "This hop's video prompt. Write <Picture n> for the n-th image connected to this row's hop node.",
+            "maxLength": 20000,
+            "minLength": 1,
+            "title": "Videoprompt",
+            "type": "string"
+          },
+          "imagePrompt": {
+            "anyOf": [
+              {
+                "maxLength": 20000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Storyboard image prompt. Adds an editable prompt card and an image node connected to this row's hop node.",
+            "title": "Imageprompt"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Row title; defaults to the row number and time span.",
+            "title": "Title"
+          }
+        },
+        "required": [
+          "videoPrompt",
+          "imagePrompt",
+          "title"
+        ],
+        "title": "LongVideoBoardRow",
+        "type": "object"
+      },
+      "LongVideoGroup": {
+        "additionalProperties": false,
+        "description": "Marks a long-video board group, or one of its rows: one hop of the chain the board generates.",
+        "properties": {
+          "role": {
+            "description": "board holds the final-video node and the rows; row holds one hop.",
+            "enum": [
+              "board",
+              "row"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "hop": {
+            "anyOf": [
+              {
+                "maximum": 99,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Hop index of a row, counted from 0 in playback order; omitted for the board.",
+            "title": "Hop"
+          }
+        },
+        "required": [
+          "role"
+        ],
+        "title": "LongVideoGroup",
         "type": "object"
       },
       "MaskStroke": {
@@ -41432,6 +41953,7 @@
             "job.cancel": "#/$defs/JobCancelCommand",
             "job.checkpoint": "#/$defs/JobCheckpointCommand",
             "job.recover": "#/$defs/JobRecoverCommand",
+            "longVideo.createBoard": "#/$defs/LongVideoBoardCreateCommand",
             "pipeline.adopt": "#/$defs/PipelineAdoptCommand",
             "pipeline.cancel": "#/$defs/PipelineCancelCommand",
             "pipeline.pause": "#/$defs/PipelinePauseCommand",
@@ -41486,6 +42008,9 @@
           },
           {
             "$ref": "#/$defs/GroupSavePlanCommand"
+          },
+          {
+            "$ref": "#/$defs/LongVideoBoardCreateCommand"
           },
           {
             "$ref": "#/$defs/GroupPublishRunCommand"

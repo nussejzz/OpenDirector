@@ -18,6 +18,7 @@ from opendirector.application.creation_canvas import CreationCanvas, asset_ref, 
 from opendirector.application.voice_library import VoiceLibrary
 from opendirector.application.model_availability import ModelAvailability, generation_request
 from opendirector.application.generation_runtime import GenerationRuntime, _self_hosted_video
+from opendirector.application.long_video_board import board_run
 from opendirector.domain.creation.assets import AssetProvenance
 from opendirector.domain.creation.canvas import TextCanvasItem, ImageCanvasItem, VideoCanvasItem, AudioCanvasItem
 from opendirector.domain.creation.base import ObjectVersion
@@ -28,6 +29,7 @@ from opendirector.domain.creation.generation import (DEFAULT_MUSIC_SECONDS, Inpu
 from opendirector.domain.creation.models import ModelConfigPublic, ModelSnapshot
 from opendirector.domain.creation.project import ProjectSnapshot
 from opendirector.domain.creation.validation import ContractError
+from opendirector.domain.h3_long_video import board_row_limit, service_attempt
 from opendirector.domain.image_presets import preset_prompt
 from opendirector.domain.input_rules import input_rules
 from opendirector.domain.minimax_speech import is_minimax_speech
@@ -186,7 +188,10 @@ class CreationGeneration(GenerationRuntime):
             from opendirector.domain.bigmodel_video import cogvideo_parameters
             return {**cogvideo_parameters(config, intent), 'watermark': not self.settings.get()['removeWatermark']}
         if spec.kind == 'video' and config['protocol'] == 'h3_long_video':
-            from opendirector.domain.h3_long_video import h3_long_video_parameters, storyboard_text
+            from opendirector.domain.h3_long_video import board_parameters, h3_long_video_parameters, storyboard_text
+            seeded = node.get('parameters') or {}
+            if 'board' in seeded or 'hop' in seeded:
+                return board_parameters(config, intent, seeded, new_seed())
             return h3_long_video_parameters(config, intent, storyboard_text(node['prompt'], node.get('promptContent')),
                                             new_seed(), has_video=any(records[key]['kind'] == 'video'
                                                                       for key in node['referenceIds']))
@@ -413,6 +418,7 @@ class CreationGeneration(GenerationRuntime):
         check_availability: bool = True,
         wrap_provider_validate: bool = False,
         resolved_inputs=None,
+        seeded=None,
     ):
         if resolved_inputs is None:
             config = self.configs.resolve(str(spec.modelConfigId), 'agent' if spec.kind == 'text' else spec.kind)
@@ -477,6 +483,7 @@ class CreationGeneration(GenerationRuntime):
             adoptionMaterial=adoption_material,
             batchId=batch_id,
             showAdditionalResult=show_additional_result,
+            adapterParameters=seeded or {},
         )
         task = self.task(stub)
         try:
@@ -700,61 +707,116 @@ class CreationGeneration(GenerationRuntime):
                 self.voices.validate_selection(voice_config, prepared_spec.parameters.voice, prepared_spec.parameters.voiceSelection)
             except (ValueError, ProjectError) as error:
                 voice_failure = error
+        checks = dict(voice_spec=voice_spec, voice_config=voice_config, voice_failure=voice_failure,
+                      capability_identity=capability_identity, capability_failure=capability_failure)
+
         def accept(before):
             data = before.model_dump(mode='json')
-            spec_data = CreationCanvas._get(data, 'generation_spec', command.payload.specId)
-            if sum(j.inputSnapshot.spec.id == command.payload.specId and j.status in {'queued', 'running'} for j in before.jobs) >= 8:
-                raise ContractError('revision_conflict', '该配置的排队任务已达上限，请等待或取消原任务。', command.payload.specId)
-            if command.payload.previousJobId:
-                previous = next((j for j in before.jobs if j.id == command.payload.previousJobId), None)
-                if previous is None or previous.inputSnapshot.spec.id != command.payload.specId:
-                    raise ContractError('invalid_input', '新尝试必须关联同一生成配置的原任务。', command.payload.previousJobId)
-            origin = command.payload.originItemId
-            material = None
-            if origin:
-                item = CreationCanvas._editable(data, origin)
-                material = item['binding'].get('materialOverride')
-                spec_data['purpose'] = 'generation'
-                item['binding'] = dict(role='generation', objectRef=dict(objectType='generation_spec', id=spec_data['id']), materialOverride=material)
-                if item != next(i.model_dump(mode='json') for i in before.canvasItems if i.id == origin):
-                    item['revision'] += 1
-            elif spec_data['purpose'] == 'draft':
-                spec_data['purpose'] = 'generation'
-            # Promote every owner of this draft together, including hidden ones.
-            for item in data['canvasItems']:
-                # An empty binding serialises draftSpec as null, not absent.
-                if (item['binding'].get('draftSpec') or {}).get('id') == spec_data['id']:
-                    item['binding'] = dict(role='generation', objectRef=dict(objectType='generation_spec', id=spec_data['id']))
-                    item['revision'] += 1
-            old = next(s for s in before.generationSpecs if s.id == command.payload.specId)
-            if spec_data['purpose'] != old.purpose:
-                spec_data['revision'] += 1
-            intermediate = ProjectSnapshot.model_validate(data)
-            spec = next(s for s in intermediate.generationSpecs if s.id == old.id)
-            records = {str(a.id): media_record(a) for a in before.assets}
-            config, _, effective_spec, _, stub, parameters, _ = self._validate_spec_submission(
-                intermediate,
-                spec,
-                records=records,
-                job_id=uuid5(command.commandId, 'job'),
-                origin_item_id=origin,
-                previous_job_id=command.payload.previousJobId,
-                agent_origin=agent_origin,
-                adoption_policy=command.payload.adoptionPolicy,
-                adoption_result_id=old.currentResultId,
-                adoption_material=material,
-                batch_id=command.payload.batchId,
-                show_additional_result=command.payload.showAdditionalResult,
-                prechecked_voice=(old, voice_spec, voice_config, voice_failure),
-                capability_identity=capability_identity,
-                capability_failure=capability_failure,
-                check_availability=capability_identity is not None,
-                wrap_provider_validate=False,
-            )
-            job = Job.model_validate({**stub.model_dump(), 'adapterParameters': parameters, 'execution': self._execution(effective_spec.kind, parameters, config)})
-            data['jobs'].append(job.model_dump(mode='json'))
+            run = board_run(before, command.payload.specId, command.payload.originItemId)
+            if run is not None:
+                self._accept_board(data, before, command, run, agent_origin=agent_origin, checks=checks)
+            else:
+                self._accept_job(data, before, command, command.payload.specId, command.payload.originItemId,
+                                 uuid5(command.commandId, 'job'), previous_job_id=command.payload.previousJobId,
+                                 agent_origin=agent_origin, checks=checks)
             return ProjectSnapshot.model_validate(data)
         return self.projects.commit(command, accept, session=session, source=source)
+
+    def _public(self, config):
+        return ModelConfigPublic.from_service(config, self.availability.effective_input_rules(config))
+
+    def _accept_job(self, data, before, command, spec_id, origin, job_id, *, previous_job_id=None, agent_origin=None,
+                    checks=None, seeded=None, primary=True):
+        """Fix one job's inputs and append it to ``data``; the caller validates and commits the snapshot."""
+        spec_data = CreationCanvas._get(data, 'generation_spec', spec_id)
+        if sum(j.inputSnapshot.spec.id == spec_id and j.status in {'queued', 'running'} for j in before.jobs) >= 8:
+            raise ContractError('revision_conflict', '该配置的排队任务已达上限，请等待或取消原任务。', spec_id)
+        if previous_job_id:
+            previous = next((j for j in before.jobs if j.id == previous_job_id), None)
+            if previous is None or previous.inputSnapshot.spec.id != spec_id:
+                raise ContractError('invalid_input', '新尝试必须关联同一生成配置的原任务。', previous_job_id)
+        material = None
+        if origin:
+            item = CreationCanvas._editable(data, origin)
+            material = item['binding'].get('materialOverride')
+            spec_data['purpose'] = 'generation'
+            item['binding'] = dict(role='generation', objectRef=dict(objectType='generation_spec', id=spec_data['id']), materialOverride=material)
+            if item != next(i.model_dump(mode='json') for i in before.canvasItems if i.id == origin):
+                item['revision'] += 1
+        elif spec_data['purpose'] == 'draft':
+            spec_data['purpose'] = 'generation'
+        # Promote every owner of this draft together, including hidden ones.
+        for item in data['canvasItems']:
+            # An empty binding serialises draftSpec as null, not absent.
+            if (item['binding'].get('draftSpec') or {}).get('id') == spec_data['id']:
+                item['binding'] = dict(role='generation', objectRef=dict(objectType='generation_spec', id=spec_data['id']))
+                item['revision'] += 1
+        old = next(s for s in before.generationSpecs if s.id == spec_id)
+        if spec_data['purpose'] != old.purpose:
+            spec_data['revision'] += 1
+        intermediate = ProjectSnapshot.model_validate(data)
+        spec = next(s for s in intermediate.generationSpecs if s.id == old.id)
+        checks = checks or {}
+        config, _, effective_spec, _, stub, parameters, _ = self._validate_spec_submission(
+            intermediate,
+            spec,
+            records={str(a.id): media_record(a) for a in before.assets},
+            job_id=job_id,
+            origin_item_id=origin,
+            previous_job_id=previous_job_id,
+            agent_origin=agent_origin,
+            adoption_policy=command.payload.adoptionPolicy,
+            adoption_result_id=old.currentResultId,
+            adoption_material=material,
+            batch_id=command.payload.batchId if primary else None,
+            show_additional_result=command.payload.showAdditionalResult if primary else False,
+            prechecked_voice=(old, checks.get('voice_spec'), checks.get('voice_config'), checks.get('voice_failure')),
+            capability_identity=checks.get('capability_identity'),
+            capability_failure=checks.get('capability_failure'),
+            check_availability=checks.get('capability_identity') is not None,
+            wrap_provider_validate=False,
+            seeded=seeded,
+        )
+        job = Job.model_validate({**stub.model_dump(), 'adapterParameters': parameters, 'execution': self._execution(effective_spec.kind, parameters, config)})
+        data['jobs'].append(job.model_dump(mode='json'))
+        return job, self.task(job)
+
+    def _accept_board(self, data, before, command, run, *, agent_origin, checks):
+        """One board run: a lead job on the final node and one job per regenerated row, accepted together."""
+        lead_id = uuid5(command.commandId, 'job')
+        primary = command.payload.specId
+        final = next(spec for spec in before.generationSpecs if spec.id == run.specId)
+        config = self.configs.resolve(str(final.modelConfigId), 'video')
+        if config.get('protocol') != 'h3_long_video':
+            raise ContractError('h3_long_video_board', '长视频分镜板的成片节点须使用 H3 长视频续写模型。', run.itemId)
+        _, resolved = current_generation_inputs(before, final, self._public(config).inputRules)
+        has_video = any(ref.asset.kind == 'video' and ref.transmission != 'context_only' for ref in resolved)
+        limit = board_row_limit(has_video)
+        if len(run.rows) > limit:
+            raise ContractError('h3_long_video_board', f'这条长视频最多 {limit} 行（约 5 分钟），当前为 {len(run.rows)} 行。', run.boardId)
+        previous = None if run.fresh else run.previous.adapterParameters['board']
+        if previous is not None and previous['hasVideo'] != has_video:
+            raise ContractError('h3_long_video_board', '参考视频已变化，请从成片节点重新生成整条长视频。', run.itemId)
+        base = f'od_{lead_id.hex}' if run.fresh else service_attempt(run.previous.externalTaskId)[0]
+        key = None if run.fresh else lead_id.hex
+        rows = []
+        for row in run.rows[run.fromHop:]:
+            spec = next(spec for spec in before.generationSpecs if spec.id == row.specId)
+            if spec.modelConfigId != final.modelConfigId:
+                raise ContractError('h3_long_video_board', f'第 {row.hop + 1} 行的视频节点须使用与成片节点相同的长视频模型。', row.itemId)
+            mine = row.specId == primary
+            seeded = {'hop': dict(job=base, key=key, index=row.hop, lead=str(lead_id), hasVideo=has_video)}
+            job, task = self._accept_job(data, before, command, row.specId, row.itemId, uuid5(command.commandId, f'hop-{row.hop}'),
+                                         previous_job_id=command.payload.previousJobId if mine else None,
+                                         agent_origin=agent_origin, checks=checks if mine else None, seeded=seeded, primary=mine)
+            rows.append(dict(hop=row.hop, jobId=str(job.id), prompt=task['prompt'], promptContent=task['promptContent'],
+                             referenceIds=task['referenceIds']))
+        mine = run.specId == primary
+        board = dict(job=base, key=key, create=run.fresh, fromHop=run.fromHop, count=len(run.rows), hasVideo=has_video,
+                     seed=None if run.fresh else run.previous.adapterParameters['seed'], rows=rows)
+        self._accept_job(data, before, command, run.specId, run.itemId, lead_id,
+                         previous_job_id=(command.payload.previousJobId if mine else None) or (None if run.fresh else run.previous.id),
+                         agent_origin=agent_origin, checks=checks if mine else None, seeded={'board': board}, primary=mine)
 
     async def execute(self, command, *, session=None, source='ui', agent_origin=None):
         if command.type in {'pipeline.start', 'pipeline.pause', 'pipeline.resume',

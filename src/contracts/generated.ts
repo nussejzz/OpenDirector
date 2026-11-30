@@ -969,6 +969,7 @@ export interface LongVideoBoardCreateInput extends ContractInput {
   readonly videoModelConfigId: string;
   readonly imageModelConfigId?: string | null;
   readonly aspectRatio?: "16:9" | "9:16" | "1:1" | "4:3" | "3:4" | "21:9";
+  readonly characterPrompt?: string | null;
   readonly referenceItemIds?: ReadonlyArray<string>;
   readonly rows: ReadonlyArray<LongVideoBoardRowInput>;
   readonly position?: PointInput | null;
@@ -3102,6 +3103,7 @@ export interface LongVideoBoardCreate extends Contract {
   readonly videoModelConfigId: string;
   readonly imageModelConfigId: string | null;
   readonly aspectRatio: "16:9" | "9:16" | "1:1" | "4:3" | "3:4" | "21:9";
+  readonly characterPrompt: string | null;
   readonly referenceItemIds: ReadonlyArray<string>;
   readonly rows: ReadonlyArray<LongVideoBoardRow>;
   readonly position: Point | null;

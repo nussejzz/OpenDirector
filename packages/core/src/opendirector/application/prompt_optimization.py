@@ -184,6 +184,11 @@ class PromptOptimization:
                 rules += '\n\n' + (builtin_skills() / name / 'SKILL.md').read_text(encoding='utf-8')
         info = {'generationModel': generation.get('modelId'), 'mode': mode,
                 'durationSeconds': getattr(spec.parameters, 'durationSeconds', None) if spec else None}
+        if skill == 'h3-long-video-storyboard':
+            from opendirector.application.long_video_board import row_context
+            row = row_context(snapshot, item)
+            if row:
+                info['longVideoRow'] = row
         user = [{'type': 'text', 'text': f'Generation settings: {json.dumps(info, ensure_ascii=False)}\nDraft:\n{draft}'}]
         included = set()
         audio_omitted = False

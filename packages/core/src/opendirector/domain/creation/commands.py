@@ -371,7 +371,7 @@ class LongVideoBoardRow(Contract):
     videoPrompt: str = Field(min_length=1, max_length=PROMPT_MAX_LENGTH,
         description="This hop's video prompt. Write <Picture n> for the n-th image connected to this row's hop node.")
     imagePrompt: str | None = Field(default=None, min_length=1, max_length=PROMPT_MAX_LENGTH,
-        description="Storyboard image prompt. Adds an editable prompt card and an image node connected to this row's hop node.")
+        description="Keyframe image prompt. Adds an editable prompt card and an image node that edits from the character sheet and the previous row's keyframe, connected to this row's hop node.")
     title: str | None = Field(default=None, min_length=1, max_length=80, description='Row title; defaults to the row number and time span.')
 
 
@@ -380,6 +380,8 @@ class LongVideoBoardCreate(Contract):
     videoModelConfigId: UUID = Field(description='H3 long-video continuation (ref2va-long) configuration for the final node and every hop node.')
     imageModelConfigId: UUID | None = Field(default=None, description='Image configuration for the storyboard images; required when a row has imagePrompt.')
     aspectRatio: Literal['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'] = Field(default='16:9', description='Canvas ratio of the video and the storyboard images.')
+    characterPrompt: str | None = Field(default=None, min_length=1, max_length=PROMPT_MAX_LENGTH,
+        description='Character sheet image prompt. Adds a sheet image node that every row image and hop node references as <Picture 1>.')
     referenceItemIds: tuple[UUID, ...] = Field(default=(), max_length=4,
         description='Canvas video or audio nodes the final node references: at most one reference video and three audio tracks. '
                     'With a reference video every hop is 4.25 s (the first 5.17 s); otherwise 10.625 s (the first 11.54 s).')
@@ -390,8 +392,8 @@ class LongVideoBoardCreate(Contract):
     @model_validator(mode='after')
     def image_model(self):
         unique(self.referenceItemIds, 'long-video reference items')
-        if self.imageModelConfigId is None and any(row.imagePrompt for row in self.rows):
-            raise ValueError('Rows with imagePrompt require imageModelConfigId')
+        if self.imageModelConfigId is None and (self.characterPrompt or any(row.imagePrompt for row in self.rows)):
+            raise ValueError('A character sheet or rows with imagePrompt require imageModelConfigId')
         return self
 
 

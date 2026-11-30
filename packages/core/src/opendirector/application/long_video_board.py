@@ -61,6 +61,24 @@ def _marker(item):
     return getattr(item, 'longVideo', None) if item is not None and item.kind == 'group' else None
 
 
+def row_context(snapshot, item):
+    """Where a hop node sits on its board, with the previous hop's prompt that it continues."""
+    items = {value.id: value for value in snapshot.canvasItems if value.visible}
+    group = items.get(item.parentId)
+    marker = _marker(group)
+    if item.kind != 'video' or marker is None or marker.role != 'row':
+        return None
+    rows = {value.longVideo.hop: value for value in items.values()
+            if _marker(value) and value.longVideo.role == 'row' and value.parentId == group.parentId}
+    previous = None
+    if marker.hop - 1 in rows:
+        node = next((value for value in items.values() if value.parentId == rows[marker.hop - 1].id and value.kind == 'video'
+                     and _spec_id(value)), None)
+        spec = next((value for value in snapshot.generationSpecs if node and value.id == _spec_id(node)), None)
+        previous = spec.prompt[-6000:] if spec else None
+    return dict(hop=marker.hop + 1, rows=len(rows), continues=marker.hop > 0, previousPrompt=previous)
+
+
 def board_run(snapshot, spec_id, origin_id=None):
     """The board run a submission starts, or None when the node is not on a board."""
     items = {item.id: item for item in snapshot.canvasItems if item.visible}
@@ -114,9 +132,10 @@ PAD, GAP, HEADER = 24, 40, 56
 TEXT_CARD = (320, 200)
 TITLES = {
     'zh-CN': dict(final='成片', row='分镜 {n} · {t0:.1f}–{t1:.1f} 秒', text='分镜 {n} 图片提示词', image='分镜 {n} 分镜图',
-                  hop='第 {n} 跳视频', note='按下方分镜行逐跳生成整条长视频：每一行的视频提示词和连到它的分镜图决定那一跳。'),
+                  hop='第 {n} 跳视频', sheet_text='角色设定图提示词', sheet_image='角色设定图', note='按下方分镜行逐跳生成整条长视频：每一行的视频提示词和连到它的分镜图决定那一跳。'),
     'en-US': dict(final='Final video', row='Shot {n} · {t0:.1f}–{t1:.1f} s', text='Shot {n} image prompt',
-                  image='Shot {n} storyboard image', hop='Hop {n} video',
+                  image='Shot {n} storyboard image', hop='Hop {n} video', sheet_text='Character sheet prompt',
+                  sheet_image='Character sheet',
                   note='Generates the whole video from the rows below, one hop per row: each row\'s video prompt and the images connected to it.'),
 }
 
@@ -129,6 +148,26 @@ def _media_card(kind, ratio, edge):
 def _reference(project_id, key, target_spec_id, source_id, order=0):
     return dict(id=key, projectId=project_id, targetSpecId=target_spec_id, binding='follow_current',
                 source=dict(objectType='canvas_item', id=source_id), order=order)
+
+
+def _text_card(project_id, item_id, title, parent_id, position, asset):
+    return dict(type='canvas.show', payload=dict(item=dict(
+        id=item_id, projectId=project_id, kind='text', title=title, parentId=parent_id, position=position,
+        width=TEXT_CARD[0], height=TEXT_CARD[1],
+        binding=dict(role='material', objectRef=dict(assetId=asset.id, kind='text', fingerprint=asset.fingerprint,
+                                                     revision=asset.revision)))))
+
+
+def _image_node(project_id, command_id, key, title, parent_id, position, size, model_id, ratio, sources):
+    """An image node prompted by its text card, editing from the pictures it lists after it."""
+    spec_id, item_id = uuid5(command_id, f'{key}-spec'), uuid5(command_id, key)
+    return item_id, dict(type='canvas.createGeneration', payload=dict(
+        spec=dict(id=spec_id, projectId=project_id, kind='image', purpose='generation', modelConfigId=model_id, prompt='',
+                  parameters=dict(aspectRatio=ratio)),
+        item=dict(id=item_id, projectId=project_id, kind='image', title=title, parentId=parent_id, position=position,
+                  width=size[0], height=size[1], binding=dict(role='generation', objectRef=dict(objectType='generation_spec', id=spec_id))),
+        references=[_reference(project_id, uuid5(command_id, f'{key}-ref-{order}'), spec_id, source, order)
+                    for order, source in enumerate(sources)]))
 
 
 def _board_position(snapshot, payload):
@@ -157,15 +196,18 @@ def board_operations(snapshot, payload, command_id, text_assets):
     has_images = any(row.imagePrompt for row in payload.rows)
     hop_x = PAD + (TEXT_CARD[0] + GAP + image_card[0] + GAP if has_images else 0)
     row_size = (hop_x + hop_card[0] + PAD, HEADER + max(TEXT_CARD[1] if has_images else 0, image_card[1] if has_images else 0, hop_card[1]) + PAD)
-    first_row = HEADER + final_card[1] + GAP
+    sheet_card = _media_card('image', '16:9', 320)
+    header = max(final_card[1], TEXT_CARD[1], sheet_card[1] if payload.characterPrompt else 0)
+    first_row = HEADER + header + GAP
     board_id = uuid5(command_id, 'board')
     final_spec = uuid5(command_id, 'final-spec')
     final_id = uuid5(command_id, 'final')
     video_parameters = dict(videoMode='reference', aspectRatio=ratio)
+    header_width = final_card[0] + (GAP + TEXT_CARD[0] + GAP + sheet_card[0] if payload.characterPrompt else 0)
     operations = [
         dict(type='canvas.show', payload=dict(positionSpace='canvas', item=dict(
             id=board_id, projectId=project_id, kind='group', title=payload.title, position=_board_position(snapshot, payload),
-            width=PAD + max(row_size[0], final_card[0]) + PAD, height=first_row + len(payload.rows) * (row_size[1] + GAP) + PAD,
+            width=PAD + max(row_size[0], header_width) + PAD, height=first_row + len(payload.rows) * (row_size[1] + GAP) + PAD,
             longVideo=dict(role='board')))),
         dict(type='canvas.createGeneration', payload=dict(
             spec=dict(id=final_spec, projectId=project_id, kind='video', purpose='generation', modelConfigId=payload.videoModelConfigId,
@@ -176,6 +218,17 @@ def board_operations(snapshot, payload, command_id, text_assets):
             references=[_reference(project_id, uuid5(command_id, f'final-ref-{index}'), final_spec, item.id, index)
                         for index, item in enumerate(sources)])),
     ]
+    # Every row's image and hop node refer to one character sheet, so each hop shows the same people.
+    sheet = None
+    if payload.characterPrompt:
+        card_id = uuid5(command_id, 'sheet-text')
+        x = PAD + final_card[0] + GAP
+        operations.append(_text_card(project_id, card_id, text['sheet_text'], board_id, dict(x=x, y=HEADER), text_assets['sheet']))
+        sheet, operation = _image_node(project_id, command_id, 'sheet-image', text['sheet_image'], board_id,
+                                       dict(x=x + TEXT_CARD[0] + GAP, y=HEADER), sheet_card, payload.imageModelConfigId, '16:9',
+                                       [card_id])
+        operations.append(operation)
+    previous = None
     start = 0.0
     for hop, row in enumerate(payload.rows):
         seconds = row_seconds(hop, has_video)
@@ -186,24 +239,17 @@ def board_operations(snapshot, payload, command_id, text_assets):
             id=row_id, projectId=project_id, kind='group', title=row.title or names['row'], parentId=board_id,
             position=dict(x=PAD, y=first_row + hop * (row_size[1] + GAP)), width=row_size[0], height=row_size[1],
             longVideo=dict(role='row', hop=hop)))))
-        image_refs = []
+        pictures = [sheet] if sheet else []
         if row.imagePrompt:
-            text_id, image_id, image_spec = (uuid5(command_id, f'row-{hop}-text'), uuid5(command_id, f'row-{hop}-image'),
-                                             uuid5(command_id, f'row-{hop}-image-spec'))
-            asset = text_assets[hop]
-            operations.append(dict(type='canvas.show', payload=dict(item=dict(
-                id=text_id, projectId=project_id, kind='text', title=names['text'], parentId=row_id,
-                position=dict(x=PAD, y=HEADER), width=TEXT_CARD[0], height=TEXT_CARD[1],
-                binding=dict(role='material', objectRef=dict(assetId=asset.id, kind='text',
-                                                             fingerprint=asset.fingerprint, revision=asset.revision))))))
-            operations.append(dict(type='canvas.createGeneration', payload=dict(
-                spec=dict(id=image_spec, projectId=project_id, kind='image', purpose='generation',
-                          modelConfigId=payload.imageModelConfigId, prompt='', parameters=dict(aspectRatio=ratio)),
-                item=dict(id=image_id, projectId=project_id, kind='image', title=names['image'], parentId=row_id,
-                          position=dict(x=PAD + TEXT_CARD[0] + GAP, y=HEADER), width=image_card[0], height=image_card[1],
-                          binding=dict(role='generation', objectRef=dict(objectType='generation_spec', id=image_spec))),
-                references=[_reference(project_id, uuid5(command_id, f'row-{hop}-image-ref'), image_spec, text_id)])))
-            image_refs.append((uuid5(command_id, f'row-{hop}-hop-ref'), image_id))
+            card_id = uuid5(command_id, f'row-{hop}-text')
+            operations.append(_text_card(project_id, card_id, names['text'], row_id, dict(x=PAD, y=HEADER), text_assets[hop]))
+            # A keyframe edits from the sheet and the keyframe before it, so the storyboard carries on row to row.
+            image_id, operation = _image_node(
+                project_id, command_id, f'row-{hop}-image', names['image'], row_id, dict(x=PAD + TEXT_CARD[0] + GAP, y=HEADER),
+                image_card, payload.imageModelConfigId, ratio, [card_id, *pictures, *([previous] if previous else [])])
+            operations.append(operation)
+            pictures.append(image_id)
+            previous = image_id
         hop_spec = uuid5(command_id, f'row-{hop}-hop-spec')
         operations.append(dict(type='canvas.createGeneration', payload=dict(
             spec=dict(id=hop_spec, projectId=project_id, kind='video', purpose='generation', modelConfigId=payload.videoModelConfigId,
@@ -211,7 +257,8 @@ def board_operations(snapshot, payload, command_id, text_assets):
             item=dict(id=uuid5(command_id, f'row-{hop}-hop'), projectId=project_id, kind='video', title=names['hop'], parentId=row_id,
                       position=dict(x=hop_x, y=HEADER), width=hop_card[0], height=hop_card[1],
                       binding=dict(role='generation', objectRef=dict(objectType='generation_spec', id=hop_spec))),
-            references=[_reference(project_id, key, hop_spec, source, order) for order, (key, source) in enumerate(image_refs)])))
+            references=[_reference(project_id, uuid5(command_id, f'row-{hop}-hop-ref-{order}'), hop_spec, source, order)
+                        for order, source in enumerate(pictures)])))
     return operations
 
 
@@ -223,20 +270,21 @@ def create_board(projects, command, *, session=None, source='ui'):
     if replay is not None:
         return replay
     payload = command.payload
+    texts = {hop: (f'shot_{hop + 1:02d}_image_prompt.txt', row.imagePrompt) for hop, row in enumerate(payload.rows) if row.imagePrompt}
+    if payload.characterPrompt:
+        texts['sheet'] = ('character_sheet_prompt.txt', payload.characterPrompt)
     written = {}
-    for hop, row in enumerate(payload.rows):
-        if row.imagePrompt:
-            # Derived command IDs make a retried board reuse the prompts it already wrote.
-            write = parse_command(dict(commandId=uuid5(command.commandId, f'row-{hop}-text'), projectId=command.projectId,
-                                       type='asset.writeText',
-                                       payload=dict(name=f'shot_{hop + 1:02d}_image_prompt.txt', text=row.imagePrompt)))
-            receipt = CreationAssets(projects).write_text(write, session=session, source=source)
-            if receipt.status == 'rejected':
-                raise ProjectError(receipt.issues[0].message, 422, code=receipt.issues[0].code)
-            written[hop] = next(change.id for change in receipt.changed if change.objectType == 'asset')
+    for key, (name, body) in texts.items():
+        # Derived command IDs make a retried board reuse the prompts it already wrote.
+        write = parse_command(dict(commandId=uuid5(command.commandId, f'text-{key}'), projectId=command.projectId,
+                                   type='asset.writeText', payload=dict(name=name, text=body)))
+        receipt = CreationAssets(projects).write_text(write, session=session, source=source)
+        if receipt.status == 'rejected':
+            raise ProjectError(receipt.issues[0].message, 422, code=receipt.issues[0].code)
+        written[key] = next(change.id for change in receipt.changed if change.objectType == 'asset')
 
     def accept(before):
-        assets = {hop: next(asset for asset in before.assets if asset.id == asset_id) for hop, asset_id in written.items()}
+        assets = {key: next(asset for asset in before.assets if asset.id == asset_id) for key, asset_id in written.items()}
         batch = parse_command(dict(commandId=command.commandId, projectId=command.projectId, type='creation.batch',
                                    payload=dict(operations=board_operations(before, payload, command.commandId, assets))))
         return CreationCanvas(projects).apply(before, batch)

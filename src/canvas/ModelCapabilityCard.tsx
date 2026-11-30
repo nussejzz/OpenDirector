@@ -47,7 +47,7 @@ export function ModelCapabilityCard({
     saved?.videoAdapter ??
     connection.videoAdapter ??
     "auto";
-  const official = ["minimax_video_v2", "kling_video", "bigmodel_video", "higgsfield_open"].includes(
+  const official = ["minimax_video_v2", "kling_video", "bigmodel_video", "higgsfield_open", "h3_long_video"].includes(
     connection.protocol,
   );
   const nativeKey = `${connection.protocol}:${modelId}`;
@@ -168,6 +168,8 @@ export function ModelCapabilityCard({
               {t(
                 connection.protocol === "bigmodel_video"
                   ? "models.service.bigmodelVideoSummary"
+                  : connection.protocol === "h3_long_video"
+                  ? "models.service.h3LongVideoSummary"
                   : connection.protocol === "higgsfield_open"
                   ? "models.service.higgsfieldSummary"
                   : connection.protocol === "kling_video"
@@ -198,6 +200,8 @@ export function ModelCapabilityCard({
               {t(
                 connection.protocol === "bigmodel_video"
                   ? "models.service.bigmodelVideoReferences"
+                  : connection.protocol === "h3_long_video"
+                  ? "models.service.h3LongVideoReferences"
                   : connection.protocol === "higgsfield_open"
                   ? "models.service.higgsfieldReferences"
                   : connection.protocol === "kling_video"

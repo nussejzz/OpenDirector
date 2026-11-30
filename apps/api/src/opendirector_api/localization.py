@@ -16,6 +16,10 @@ from opendirector.domain.capabilities import Capability
 from opendirector.domain.capability_messages import english_capability_message, missing_tool_model_message
 
 ENGLISH_BY_CODE = {
+    'h3_long_video_model': 'The H3 long-video continuation service offers the ref2va-long model only.',
+    'h3_long_video_output': 'H3 long-video continuation supports 768P and durations from 5 to 300 seconds; the aspect ratio sets the canvas.',
+    'h3_long_video_inputs': 'H3 long-video continuation uses reference mode with at least one image or video: up to 1 video, 9 images, and 3 audio files. Each video or audio clip must be at least 2 seconds, and each media type at most 300 seconds in total. Images must be PNG, JPEG, or WebP.',
+    'h3_long_video_storyboard': 'Invalid storyboard: each segment needs a prompt and a positive duration; each timed-storyboard scene needs t0/t1 and summary, shot and sound text. A timed storyboard only restyles a reference video, takes no text references, and a seed must be an integer below 1073741824. With images only, use segments.',
     'higgsfield_model': 'Choose MAGI-2 with the official Higgsfield Open API address.',
     'higgsfield_key': 'Enter your Higgsfield Open KEY_ID:KEY_SECRET.',
     'higgsfield_output': 'MAGI-2 supports 1080p and whole-second durations from 4 to 30 seconds.',

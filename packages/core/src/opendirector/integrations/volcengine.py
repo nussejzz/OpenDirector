@@ -29,7 +29,7 @@ async def bounded(response, *, stage, secrets=(), limit=MAX_ASSET_BYTES):
     async for chunk in response.aiter_bytes():
         data.extend(chunk)
         if len(data) > limit:
-            raise ProjectError("生成结果超过 50 MB，无法保存到项目。", 413)
+            raise ProjectError(f"生成结果超过 {limit // (1024 * 1024)} MB，无法保存到项目。", 413)
     return bytes(data)
 
 

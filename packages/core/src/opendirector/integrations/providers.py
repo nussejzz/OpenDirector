@@ -20,6 +20,7 @@ from opendirector.integrations.minimax_video import MinimaxVideoGeneration
 from opendirector.integrations.kling_video import KlingVideoGeneration
 from opendirector.integrations.higgsfield_open import HiggsfieldOpenGeneration
 from opendirector.integrations.bigmodel_video import BigModelVideoGeneration
+from opendirector.integrations.h3_long_video import H3LongVideoGeneration
 from opendirector.integrations.vllm_omni import VllmOmniGeneration, _upload
 from opendirector.integrations.fasth3 import generation_fields as fasth3_generation_fields
 from opendirector.integrations.vllm_omni_image import VllmOmniImageGeneration
@@ -36,6 +37,7 @@ class GenerationProviders(VolcengineGeneration):
         super().__init__(store, transport, poll_interval, retry_delays)
         self.minimax_video = MinimaxVideoGeneration(store, transport, poll_interval)
         self.bigmodel_video = BigModelVideoGeneration(store, transport, poll_interval, retry_delays)
+        self.h3_long_video = H3LongVideoGeneration(store, transport, poll_interval, retry_delays)
         self.kling_video = KlingVideoGeneration(store, transport, poll_interval, retry_delays)
         self.higgsfield_open = HiggsfieldOpenGeneration(store, transport, poll_interval, retry_delays)
         self.vllm_omni = VllmOmniGeneration(store, transport, poll_interval)
@@ -52,6 +54,8 @@ class GenerationProviders(VolcengineGeneration):
             return self.higgsfield_open
         if config and config.get('protocol') == 'bigmodel_video':
             return self.bigmodel_video
+        if config and config.get('protocol') == 'h3_long_video':
+            return self.h3_long_video
         if config and config.get('protocol') == 'kling_video':
             return self.kling_video
         if config and config.get('protocol') == 'minimax_video_v2':

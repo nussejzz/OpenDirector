@@ -44,6 +44,7 @@ const PROTOCOLS: Record<
     ["kling_video", "models.protocolOption.klingVideo"],
     ["higgsfield_open", "models.protocolOption.higgsfieldOpen"],
     ["bigmodel_video", "models.protocolOption.bigmodelVideo"],
+    ["h3_long_video", "models.protocolOption.h3LongVideo"],
     ["volcengine", "models.protocolOption.volcengine"],
     ["vllm_omni_segmentation", "models.protocolOption.segmentation"],
     ["vllm_omni_depth", "models.protocolOption.depth"],
@@ -532,6 +533,9 @@ export function ModelServiceForm({
         )}
         {value.protocol === "higgsfield_open" && (
           <p className="cw-model-note">{t("models.service.higgsfieldNote")}</p>
+        )}
+        {value.protocol === "h3_long_video" && (
+          <p className="cw-model-note">{t("models.service.h3LongVideoNote")}</p>
         )}
         <ModelPicker
           modelPlaceholder={t("models.service.modelPlaceholder")}

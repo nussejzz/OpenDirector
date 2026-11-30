@@ -236,6 +236,47 @@ def test_seedance_video_draft_uses_the_seedance_skill(tmp_path):
         assert h3 not in system
 
 
+def test_long_video_draft_uses_the_storyboard_skill_with_the_h3_structure(tmp_path):
+    received = []
+
+    def model(request):
+        received.append(json.loads(request.content))
+        delta = {'choices': [{'delta': {'content': '{"type": "segments", "segments": []}'}, 'finish_reason': 'stop'}]}
+        return httpx.Response(200, text=f'data: {json.dumps(delta)}\n\ndata: [DONE]\n\n')
+
+    local = LocalProjects(tmp_path)
+    configs = ModelConfigs(tmp_path)
+    configs.save('agent', 'http://127.0.0.1:12345/v1', 'text-only', '', auth_mode='none')
+    video = configs.save('video', 'http://127.0.0.1:7860', 'ref2va-long', '', connection_type='self_hosted',
+                         protocol='h3_long_video')
+    project, node_id, spec_id = map(str, (uuid4() for _ in range(3)))
+    root = f'/api/creation/projects/{project}'
+    app = create_app(local, chat_provider=ChatCompletions(httpx.MockTransport(model)))
+    with TestClient(app, headers={'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': str(uuid4())}) as c:
+        def command(kind, payload):
+            response = c.post(root + '/commands', json=dict(type=kind, projectId=project,
+                              commandId=str(uuid4()), payload=payload))
+            assert response.status_code == 200 and response.json()['status'] == 'applied', response.text
+
+        command('project.create', {'name': 'Long video prompt optimization'})
+        assert c.post(root + '/open').status_code == 200
+        command('creation.batch', {'operations': [
+            {'type': 'generationSpec.create', 'payload': {'spec': {'id': spec_id, 'projectId': project,
+             'kind': 'video', 'modelConfigId': video['id'], 'purpose': 'generation',
+             'parameters': {'videoMode': 'reference', 'durationSeconds': 60}}}},
+            {'type': 'canvas.show', 'payload': {'item': {'id': node_id, 'projectId': project, 'kind': 'video',
+             'position': {'x': 0, 'y': 0}, 'binding': {'role': 'generation',
+             'objectRef': {'objectType': 'generation_spec', 'id': spec_id}}}}},
+        ]})
+        response = c.post(root + f'/items/{node_id}/optimize-prompt', json={'prompt': '柴犬在夜市卖火鸡面，一分钟'})
+        assert response.status_code == 200, response.text
+        assert response.json()['skill'] == SKILLS['h3-long-video'] == 'h3-long-video-storyboard'
+        system = received[0]['messages'][0]['content']
+        for name in ('h3-long-video-storyboard', 'h3-official-prompt-optimization'):
+            assert (builtin_skills() / name / 'SKILL.md').read_text(encoding='utf-8') in system
+        assert system.index('# H3 long-video storyboard') < system.index('# H3 official-structure prompt optimization')
+
+
 @pytest.mark.merge
 @pytest.mark.skipif(not shutil.which('ffmpeg') or not shutil.which('ffprobe'), reason='Requires FFmpeg')
 def test_video_and_audio_delivery_follows_selected_chat_model_inputs(tmp_path):

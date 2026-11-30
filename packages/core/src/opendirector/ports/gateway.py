@@ -50,8 +50,8 @@ class InfrastructurePorts(Protocol):
     def settings(self, repository: Path):
         """Application preference store for one data directory."""
 
-    def results(self, directory, task_id):
-        """Private generation-result cache for one task."""
+    def results(self, directory, task_id, limit=None):
+        """Private generation-result cache for one task; limit caps the saved bytes."""
 
     def library(self, state_dir: Path):
         """Global library index and blob store."""

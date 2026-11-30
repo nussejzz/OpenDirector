@@ -44,6 +44,10 @@ REFERENCE_MEDIA_SECONDS = 15
 FASTH3_MEDIA_REFERENCE_LIMIT = 12
 # FastH3 structure control: the control video sets the output length (long_video_mode=full up to 30 s).
 CONTROL_VIDEO_SECONDS = (4, 30)
+# Generated video length: every model stays within VIDEO_SECONDS_MAX; only the
+# self-hosted long-video continuation service reaches the contract bound.
+VIDEO_SECONDS_MAX = 60
+LONG_VIDEO_SECONDS_MAX = 300
 # Identifiers sent to a speech adapter. Stored specs may also keep a Unicode
 # display name; that contract pattern is STORED_VOICE_PATTERN and is not a
 # JavaScript \\w check.

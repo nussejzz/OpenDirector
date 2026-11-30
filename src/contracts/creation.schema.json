@@ -4367,6 +4367,10 @@
               "bigmodel_video_frames",
               "bigmodel_video_prompt",
               "bigmodel_video_cancel",
+              "h3_long_video_model",
+              "h3_long_video_output",
+              "h3_long_video_inputs",
+              "h3_long_video_storyboard",
               "kling_model",
               "kling_mode",
               "kling_image",
@@ -9933,6 +9937,7 @@
               "volcengine",
               "higgsfield_open",
               "bigmodel_video",
+              "h3_long_video",
               "kling_video",
               "minimax_video_v2",
               "vllm_omni",
@@ -10119,6 +10124,7 @@
               "volcengine",
               "higgsfield_open",
               "bigmodel_video",
+              "h3_long_video",
               "kling_video",
               "minimax_video_v2",
               "vllm_omni",
@@ -10282,6 +10288,7 @@
               "volcengine",
               "higgsfield_open",
               "bigmodel_video",
+              "h3_long_video",
               "kling_video",
               "minimax_video_v2",
               "vllm_omni",
@@ -10413,6 +10420,7 @@
               "volcengine",
               "higgsfield_open",
               "bigmodel_video",
+              "h3_long_video",
               "kling_video",
               "minimax_video_v2",
               "vllm_omni",
@@ -16960,7 +16968,7 @@
           "defaultDuration": {
             "default": 5,
             "description": "Default output duration in seconds.",
-            "maximum": 60,
+            "maximum": 300,
             "minimum": 1,
             "title": "Defaultduration",
             "type": "integer"
@@ -16999,7 +17007,7 @@
           "durationSeconds": {
             "anyOf": [
               {
-                "maximum": 60,
+                "maximum": 300,
                 "minimum": 1,
                 "type": "number"
               },
@@ -17268,7 +17276,7 @@
           "durations": {
             "description": "Supported output durations in seconds.",
             "items": {
-              "maximum": 60,
+              "maximum": 300,
               "minimum": 1,
               "type": "integer"
             },
@@ -17339,7 +17347,7 @@
           "durationSeconds": {
             "anyOf": [
               {
-                "maximum": 60,
+                "maximum": 300,
                 "minimum": 1,
                 "type": "number"
               },
@@ -17348,7 +17356,7 @@
               }
             ],
             "default": null,
-            "description": "Duration in seconds; fractional values require model inputRules.fractionalDuration. Generated frames may be aligned by the model.",
+            "description": "Duration in seconds; fractional values require model inputRules.fractionalDuration. Generated frames may be aligned by the model. Only the long-video continuation service exceeds 60 seconds.",
             "title": "Durationseconds"
           },
           "aspectRatio": {
@@ -22764,6 +22772,10 @@
               "bigmodel_video_frames",
               "bigmodel_video_prompt",
               "bigmodel_video_cancel",
+              "h3_long_video_model",
+              "h3_long_video_output",
+              "h3_long_video_inputs",
+              "h3_long_video_storyboard",
               "kling_model",
               "kling_mode",
               "kling_image",
@@ -28548,6 +28560,7 @@
               "volcengine",
               "higgsfield_open",
               "bigmodel_video",
+              "h3_long_video",
               "kling_video",
               "minimax_video_v2",
               "vllm_omni",
@@ -28724,6 +28737,7 @@
               "volcengine",
               "higgsfield_open",
               "bigmodel_video",
+              "h3_long_video",
               "kling_video",
               "minimax_video_v2",
               "vllm_omni",
@@ -28892,6 +28906,7 @@
               "volcengine",
               "higgsfield_open",
               "bigmodel_video",
+              "h3_long_video",
               "kling_video",
               "minimax_video_v2",
               "vllm_omni",
@@ -29027,6 +29042,7 @@
               "volcengine",
               "higgsfield_open",
               "bigmodel_video",
+              "h3_long_video",
               "kling_video",
               "minimax_video_v2",
               "vllm_omni",
@@ -35804,7 +35820,7 @@
           "defaultDuration": {
             "default": 5,
             "description": "Default output duration in seconds.",
-            "maximum": 60,
+            "maximum": 300,
             "minimum": 1,
             "title": "Defaultduration",
             "type": "integer"
@@ -35846,7 +35862,7 @@
           "durationSeconds": {
             "anyOf": [
               {
-                "maximum": 60,
+                "maximum": 300,
                 "minimum": 1,
                 "type": "number"
               },
@@ -36132,7 +36148,7 @@
           "durations": {
             "description": "Supported output durations in seconds.",
             "items": {
-              "maximum": 60,
+              "maximum": 300,
               "minimum": 1,
               "type": "integer"
             },
@@ -36203,7 +36219,7 @@
           "durationSeconds": {
             "anyOf": [
               {
-                "maximum": 60,
+                "maximum": 300,
                 "minimum": 1,
                 "type": "number"
               },
@@ -36212,7 +36228,7 @@
               }
             ],
             "default": null,
-            "description": "Duration in seconds; fractional values require model inputRules.fractionalDuration. Generated frames may be aligned by the model.",
+            "description": "Duration in seconds; fractional values require model inputRules.fractionalDuration. Generated frames may be aligned by the model. Only the long-video continuation service exceeds 60 seconds.",
             "title": "Durationseconds"
           },
           "aspectRatio": {

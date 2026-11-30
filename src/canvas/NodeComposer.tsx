@@ -1345,7 +1345,11 @@ export function NodeComposer({
               values={durationValues}
               value={settings.durationSeconds}
               disabled={running || optimizing}
-              scale={{ min: 0, max: 30, step: 5 }}
+              scale={
+                (durationValues.at(-1) ?? 0) > 30
+                  ? { min: 0, max: durationValues.at(-1)!, step: 60 }
+                  : { min: 0, max: 30, step: 5 }
+              }
               onChange={(durationSeconds) =>
                 updateSettings({ durationSeconds })
               }

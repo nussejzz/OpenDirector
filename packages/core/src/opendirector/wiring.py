@@ -72,8 +72,8 @@ class InfrastructureGateway:
     def settings(self, repository: Path):
         return AppSettings(repository)
 
-    def results(self, directory, task_id):
-        return GenerationResults(directory, task_id)
+    def results(self, directory, task_id, limit=None):
+        return GenerationResults(directory, task_id, limit)
 
     def library(self, state_dir: Path):
         return LibraryStore(state_dir)

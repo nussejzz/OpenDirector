@@ -86,6 +86,16 @@ def _adapter_rules(config):
                      imageBytes=5 * 1024 * 1024, requestBytes=16 * 1024 * 1024, maxPromptCharacters=512,
                      videoModes=['first_frame'], frameRoles=['first_frame', 'last_frame'], aspectRatios=[])
         return rules
+    if kind == 'video' and config.get('protocol') == 'h3_long_video':
+        from .h3_long_video import H3_LONG_VIDEO_RATIOS, h3_long_video_capabilities
+        h3_long_video_capabilities(model)
+        # The service cuts its one reference video (and each audio) into a slice
+        # per hop and sends every image to every hop, so H3's Ref2VA limits hold per hop.
+        rules.update(profile='h3-long-video', allowedKinds=['text', 'image', 'video', 'audio'], maxImages=9,
+                     maxVideos=1, maxAudios=3, imageBytes=30 * 1024 * 1024, videoBytes=512 * 1024 * 1024,
+                     requestBytes=768 * 1024 * 1024, referenceMediaMinSeconds=2, referenceMediaSeconds=300,
+                     videoModes=['reference'], aspectRatios=list(H3_LONG_VIDEO_RATIOS))
+        return rules
     if kind == 'video' and config.get('protocol') == 'kling_video':
         kling_capabilities(model)
         rules.update(profile='kling-official', allowedKinds=['text', 'image'], maxImages=10,

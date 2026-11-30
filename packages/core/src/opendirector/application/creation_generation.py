@@ -183,6 +183,11 @@ class CreationGeneration(GenerationRuntime):
         if spec.kind == 'video' and config['protocol'] == 'bigmodel_video':
             from opendirector.domain.bigmodel_video import cogvideo_parameters
             return {**cogvideo_parameters(config, intent), 'watermark': not self.settings.get()['removeWatermark']}
+        if spec.kind == 'video' and config['protocol'] == 'h3_long_video':
+            from opendirector.domain.h3_long_video import h3_long_video_parameters, storyboard_text
+            return h3_long_video_parameters(config, intent, storyboard_text(node['prompt'], node.get('promptContent')),
+                                            new_seed(), has_video=any(records[key]['kind'] == 'video'
+                                                                      for key in node['referenceIds']))
         if spec.kind == 'video' and config['protocol'] == 'kling_video':
             from opendirector.domain.kling_models import kling_parameters
             return kling_parameters(config, intent, any(records[key]['kind'] == 'image' for key in node['referenceIds']))

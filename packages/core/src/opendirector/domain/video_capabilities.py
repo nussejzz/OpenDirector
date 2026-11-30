@@ -5,14 +5,17 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
 
 from opendirector.domain.projects import ProjectError
-from opendirector.domain.rule_facts import duration_matches
+from opendirector.domain.rule_facts import LONG_VIDEO_SECONDS_MAX, VIDEO_SECONDS_MAX, duration_matches
 from opendirector.domain.minimax_models import MINIMAX_MODELS, minimax_capabilities
 from opendirector.domain.kling_models import kling_capabilities
 from opendirector.domain.bigmodel_video import cogvideo_capabilities, validate_cogvideo_outputs
 from opendirector.domain.higgsfield import magi2_capabilities, validate_outputs as validate_magi2_outputs
+from opendirector.domain.h3_long_video import h3_long_video_capabilities, validate_h3_long_video_outputs
 
 VideoAdapter = Literal['auto', 'fasth3', 'fasth3_dual', 'minimax_h3', 'standard']
-Second = Annotated[StrictInt, Field(ge=1, le=60)]
+# The contract admits the long-video service's range; declarations for any
+# other protocol stay within VIDEO_SECONDS_MAX (see check_video_config).
+Second = Annotated[StrictInt, Field(ge=1, le=LONG_VIDEO_SECONDS_MAX)]
 
 
 class VideoOutput(BaseModel):
@@ -76,6 +79,8 @@ def preset_capabilities(profile, model=''):
         return magi2_capabilities()
     if profile == 'bigmodel-cogvideox-3':
         return cogvideo_capabilities(model)
+    if profile == 'h3-long-video':
+        return h3_long_video_capabilities(model)
     if profile == 'kling-official':
         return kling_capabilities(model)
     if profile in {'fasth3-omni', 'vllm-omni-h3'}:
@@ -111,11 +116,13 @@ def capability_fields(config, rules):
             capabilities = native
     if rules['profile'] == 'bigmodel-cogvideox-3':
         validate_cogvideo_outputs(capabilities)
+    if rules['profile'] == 'h3-long-video':
+        validate_h3_long_video_outputs(capabilities)
     if rules['profile'] == 'kling-official':
         validate_kling_outputs(capabilities, config['modelId'])
     if rules['profile'] == 'higgsfield-magi-2':
         validate_magi2_outputs(capabilities)
-    if rules['profile'] in {'vllm-omni-h3', 'fasth3-omni'}:
+    if rules['profile'] in {'vllm-omni-h3', 'fasth3-omni', 'h3-long-video'}:
         rules['fractionalDuration'] = True
     rules['videoCapabilities'] = capabilities
     rules['outputResolutions'] = [item['resolution'] for item in capabilities['outputs']] if capabilities else []
@@ -146,8 +153,14 @@ def check_video_config(kind, protocol, adapter, capabilities):
             capabilities = VideoCapabilities.model_validate(capabilities).model_dump(exclude_none=True)
         except ValueError:
             raise ProjectError('视频输出规格无效，请检查分辨率、尺寸、时长和默认值。') from None
+        if protocol != 'h3_long_video' and (capabilities['defaultDuration'] > VIDEO_SECONDS_MAX or any(
+                second > VIDEO_SECONDS_MAX for item in capabilities['outputs'] for second in item['durations'])):
+            raise ProjectError(f'视频输出时长须为 1–{VIDEO_SECONDS_MAX} 秒内的整数。')
         if protocol == 'bigmodel_video':
             validate_cogvideo_outputs(capabilities)
+            return capabilities
+        if protocol == 'h3_long_video':
+            validate_h3_long_video_outputs(capabilities)
             return capabilities
         if protocol == 'higgsfield_open':
             validate_magi2_outputs(capabilities)

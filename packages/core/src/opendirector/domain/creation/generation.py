@@ -13,9 +13,9 @@ from opendirector.domain.projects import ProjectError
 from opendirector.domain.generation import GenerationFailure, ResultCheck
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.rule_facts import (
-    CONTROL_VIDEO_SECONDS, FASTH3_MEDIA_REFERENCE_LIMIT, FRAME_IMAGE_LIMIT, LYRICS_MAX_LENGTH, MAX_REFERENCES,
+    CONTROL_VIDEO_SECONDS, FASTH3_MEDIA_REFERENCE_LIMIT, FRAME_IMAGE_LIMIT, LONG_VIDEO_SECONDS_MAX, LYRICS_MAX_LENGTH, MAX_REFERENCES,
     MUSIC_SECONDS_INITIAL, MUSIC_SECONDS_MAX, MUSIC_SECONDS_MIN, PROMPT_MAX_LENGTH,
-    REFERENCE_MEDIA_SECONDS, STORED_VOICE_PATTERN, TEXT_DEFAULT_MAX_TOKENS, TEXT_MAX_TOKENS,
+    REFERENCE_MEDIA_SECONDS, STORED_VOICE_PATTERN, TEXT_DEFAULT_MAX_TOKENS, TEXT_MAX_TOKENS, VIDEO_SECONDS_MAX,
     duration_matches, effective_video_mode, generate_audio_options, prompt_optional_with_media,
 )
 from .assets import AssetRef, MediaMetadata
@@ -44,7 +44,7 @@ class ImageParameters(Contract):
 class VideoParameters(Contract):
     generateAudio: bool = Field(default=True, description='Include audio; value must be allowed by model inputRules.generateAudioOptions.')
     videoMode: VideoMode = Field(default='first_frame', description='Video generation input mode.')
-    durationSeconds: Annotated[float, Field(strict=True, ge=1, le=60)] | None = Field(default=None, description='Duration in seconds; fractional values require model inputRules.fractionalDuration. Generated frames may be aligned by the model.')
+    durationSeconds: Annotated[float, Field(strict=True, ge=1, le=LONG_VIDEO_SECONDS_MAX)] | None = Field(default=None, description='Duration in seconds; fractional values require model inputRules.fractionalDuration. Generated frames may be aligned by the model. Only the long-video continuation service exceeds 60 seconds.')
     aspectRatio: str | None = Field(default=None, pattern=r'^[1-9]\d?:[1-9]\d?$', description='Output width-to-height ratio.')
     resolution: str = Field(default='auto', pattern=r'^(?:auto|[A-Z0-9][A-Z0-9_.-]{0,23})$', description='Requested output resolution.')
 
@@ -239,7 +239,7 @@ class InputSnapshot(Contract):
 class VideoExecution(Contract):
     """Resolved adapter parameters, distinct from user intent and source layout."""
     kind: Literal['video'] = Field(description='Business object or media type.')
-    durationSeconds: Annotated[float, Field(strict=True, ge=1, le=60)] | None = Field(default=None, description='Duration in seconds.')
+    durationSeconds: Annotated[float, Field(strict=True, ge=1, le=LONG_VIDEO_SECONDS_MAX)] | None = Field(default=None, description='Duration in seconds.')
     size: str | None = Field(default=None, pattern=r'^\d+x\d+$', description='Effective video dimensions sent to the provider.')
     resolution: str | None = Field(default=None, description='Requested output resolution.')
     fps: PositiveInt | None = Field(default=None, description='Frames per second.')
@@ -533,6 +533,9 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
         maximum = rules.referenceMediaSeconds if rules.referenceMediaSeconds is not None else REFERENCE_MEDIA_SECONDS
         if any(value is None or value < minimum or value <= 0 for value in seconds) or sum(seconds) > maximum:
             label = '视频' if kind == 'video' else '音频'
+            if rules.profile == 'h3-long-video':
+                raise ProjectError(f'H3 长视频续写的参考视频和音频每段至少 {minimum:g} 秒，同类素材总时长不超过 {maximum:g} 秒。',
+                                   422, code='h3_long_video_inputs')
             if rules.referenceMediaSeconds is not None:
                 raise ProjectError('参考视频和音频每段须为 2–30 秒，同类素材总时长不能超过 30 秒。', 422, code='higgsfield_duration')
             raise ValueError(f'{label}参考的时长必须已知，且总时长不能超过 {REFERENCE_MEDIA_SECONDS} 秒。')
@@ -542,6 +545,8 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
         choices = rules.referenceImageResolutions if params.videoMode == 'reference' and 'image' in kinds and rules.referenceImageResolutions is not None else rules.outputResolutions
         if params.resolution not in choices:
             raise ValueError('当前参考模式不支持该输出分辨率。')
+    if params.durationSeconds is not None and params.durationSeconds > VIDEO_SECONDS_MAX and rules.profile != 'h3-long-video':
+        raise ValueError(f'视频时长不能超过 {VIDEO_SECONDS_MAX} 秒。')
     caps = rules.videoCapabilities
     if caps and params.durationSeconds is not None and params.videoMode != 'control':
         choices = [output for output in caps.outputs if params.resolution == 'auto' or output.resolution == params.resolution]

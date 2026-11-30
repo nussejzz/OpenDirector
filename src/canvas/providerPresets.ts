@@ -27,6 +27,7 @@ const EN_NAMES: Record<string, string> = {
   "vLLM-Omni 分割接口": "vLLM-Omni segmentation API",
   "vLLM-Omni 深度接口": "vLLM-Omni depth API",
   "vLLM-Omni 三维人体接口": "vLLM-Omni 3D body API",
+  "H3 长视频续写接口": "H3 long-video continuation API",
 };
 
 const EN_OPTION_LABELS: Record<string, string> = {
@@ -38,6 +39,7 @@ const EN_OPTION_LABELS: Record<string, string> = {
   分割接口: "Segmentation API",
   深度接口: "Depth API",
   三维人体接口: "3D body API",
+  长视频续写接口: "Long-video continuation API",
 };
 
 const EN_GROUPS: Record<string, string> = {
@@ -348,6 +350,20 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     connectionType: "self_hosted" as const,
     authMode: "none" as const,
   })),
+  {
+    // A self-hosted orchestration service in front of a vLLM-Omni H3 Ref2VA server.
+    id: "h3-long-video",
+    name: "H3 长视频续写接口",
+    group: "vLLM-Omni",
+    logoOrganization: "vllm-project",
+    optionLabel: "长视频续写接口",
+    kinds: ["video"],
+    url: "",
+    protocol: "h3_long_video",
+    connectionType: "self_hosted",
+    authMode: "none",
+    modelsByKind: { video: ["ref2va-long"] },
+  },
 ];
 
 export function needsObjectStorage(

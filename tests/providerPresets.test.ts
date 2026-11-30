@@ -28,6 +28,34 @@ test("BigModel video uses its native endpoint and preserves its identity in both
   } finally { setActiveLocale(previous); }
 });
 
+test("H3 long-video continuation is a self-hosted vLLM-Omni video preset in both locales", () => {
+  const preset = PROVIDER_PRESETS.find((item) => item.id === "h3-long-video")!;
+  assert.ok(preset);
+  assert.deepEqual(preset.kinds, ["video"]);
+  assert.deepEqual(preset.modelsByKind, { video: ["ref2va-long"] });
+  assert.equal(preset.protocol, "h3_long_video");
+  assert.equal(preset.connectionType, "self_hosted");
+  assert.equal(preset.authMode, "none");
+  const previous = getActiveLocale();
+  try {
+    for (const [locale, name, group] of [
+      ["zh-CN", "H3 长视频续写接口", "vLLM-Omni 兼容"],
+      ["en-US", "H3 long-video continuation API", "vLLM-Omni compatible"],
+    ] as const) {
+      setActiveLocale(locale);
+      const option = providerOptions("video").find((item) => item.id === preset.id);
+      assert.equal(option?.name, name);
+      assert.equal(option?.group, group);
+      assert.ok(!providerOptions("image").some((item) => item.id === preset.id));
+      const model: ModelConfig = { ...preset, id: "saved-long", kind: "video", modelId: "ref2va-long",
+        url: "http://127.0.0.1:7860", inputRules: { profile: "h3-long-video",
+          allowedKinds: ["text", "image", "video", "audio"], maxImages: 9, maxVideos: 1, maxAudios: 3,
+          videoModes: ["reference"] } };
+      assert.equal(providerPresetFor(model), preset.id);
+    }
+  } finally { setActiveLocale(previous); }
+});
+
 test("OpenAI compatible remains first in the image provider dropdown", () => {
   assert.equal(providerOptions("image")[0]?.id, "custom");
 });

@@ -5,6 +5,7 @@ from contextlib import nullcontext
 from dataclasses import dataclass
 
 import anyio
+from opendirector.domain.assets import generation_result_bytes
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.generation import GenerationError, GenerationFailure
 from opendirector.ports.gateway import gateway
@@ -78,7 +79,7 @@ class GenerationRuntime(ABC):
             return 'done'
         if self._result_asset(task, directory):
             return 'local'
-        cache = gateway().results(directory, task['id'])
+        cache = gateway().results(directory, task['id'], generation_result_bytes(task.get('protocol')))
         metadata = cache.metadata()
         if metadata and gateway().child(cache.directory, 'output').is_file():
             return 'local'
@@ -127,7 +128,7 @@ class GenerationRuntime(ABC):
 
     async def _run(self, task, pinned, config, mode='submit'):
         stage = 'save'
-        cache = gateway().results(pinned, task['id'])
+        cache = gateway().results(pinned, task['id'], generation_result_bytes(task.get('protocol')))
         trace_token = MODEL_JOB_CONTEXT.set((str(task['projectId']), str(task['id'])))
         async def save():
             async def write_checkpoint():

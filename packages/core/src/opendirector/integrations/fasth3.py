@@ -54,8 +54,8 @@ def control_parameters(node, records, *, resolution=None):
             'control_type': 'depth', 'control_scale': 1.0}
 
 
-def native_prompt(task, sources):
-    """Render each rich reference in place using H3's per-modality ordinals."""
+def reference_tags(sources):
+    """H3's per-modality ordinal tag for each media reference, keyed by asset ID."""
     # H3 places every video's embedded soundtrack before standalone audio refs.
     audio_offset = sum(kind == 'video' and bool(meta.get('hasAudio')) for meta, kind in sources)
     counts, tags = {}, {}
@@ -65,6 +65,12 @@ def native_prompt(task, sources):
             label = {'image': 'Picture', 'video': 'Video', 'audio': 'Audio'}[kind]
             number = counts[kind] + (audio_offset if kind == 'audio' else 0)
             tags[meta['id']] = f'<{label} {number}>'
+    return tags
+
+
+def native_prompt(task, sources):
+    """Render each rich reference in place using H3's per-modality ordinals."""
+    tags = reference_tags(sources)
     content = task.get('promptContent')
     if content is None:
         prompt = task['prompt']

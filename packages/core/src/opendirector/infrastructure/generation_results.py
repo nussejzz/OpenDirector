@@ -39,8 +39,9 @@ def _locator_url(url):
 
 
 class GenerationResults:
-    def __init__(self, directory, task_id):
+    def __init__(self, directory, task_id, limit=None):
         self.root = child(Path(directory), '.generation-results')
+        self.limit = MAX_ASSET_BYTES if limit is None else limit
         self.directory = child(self.root, identifier(task_id))
 
     def _prepare(self):
@@ -96,7 +97,7 @@ class GenerationResults:
         path = child(self.directory, 'output')
         if not metadata or not path.exists():
             return None
-        if path.stat().st_size > MAX_ASSET_BYTES:
+        if path.stat().st_size > self.limit:
             raise ProjectError('生成恢复缓存超过大小限制。', 409)
         return metadata['suffix'], path.read_bytes()
 
@@ -185,8 +186,8 @@ class GenerationResults:
         write_json(child(self.directory, 'artifact-locators.json'), {'artifacts': prepared})
 
     def save(self, suffix, data):
-        if len(data) > MAX_ASSET_BYTES:
-            raise ProjectError('生成结果超过 50 MB，无法保存到项目。', 413)
+        if len(data) > self.limit:
+            raise ProjectError(f'生成结果超过 {self.limit // (1024 * 1024)} MB，无法保存到项目。', 413)
         self._prepare()
         # Metadata precedes the atomic complete-file replacement. A crash can
         # leave a locator or no output, but never a partial file named output.

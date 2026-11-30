@@ -88,6 +88,7 @@ export interface ModelConfig {
     | "minimax_video_v2"
     | "kling_video"
     | "bigmodel_video"
+    | "h3_long_video"
     | "vllm_omni"
     | "vllm_omni_segmentation"
     | "vllm_omni_music"

@@ -9258,6 +9258,21 @@
             "title": "Aspectratio",
             "type": "string"
           },
+          "characterPrompt": {
+            "anyOf": [
+              {
+                "maxLength": 20000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Character sheet image prompt. Adds a sheet image node that every row image and hop node references as <Picture 1>.",
+            "title": "Characterprompt"
+          },
           "referenceItemIds": {
             "default": [],
             "description": "Canvas video or audio nodes the final node references: at most one reference video and three audio tracks. With a reference video every hop is 4.25 s (the first 5.17 s); otherwise 10.625 s (the first 11.54 s).",
@@ -9391,7 +9406,7 @@
               }
             ],
             "default": null,
-            "description": "Storyboard image prompt. Adds an editable prompt card and an image node connected to this row's hop node.",
+            "description": "Keyframe image prompt. Adds an editable prompt card and an image node that edits from the character sheet and the previous row's keyframe, connected to this row's hop node.",
             "title": "Imageprompt"
           },
           "title": {
@@ -28109,6 +28124,21 @@
             "title": "Aspectratio",
             "type": "string"
           },
+          "characterPrompt": {
+            "anyOf": [
+              {
+                "maxLength": 20000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Character sheet image prompt. Adds a sheet image node that every row image and hop node references as <Picture 1>.",
+            "title": "Characterprompt"
+          },
           "referenceItemIds": {
             "default": [],
             "description": "Canvas video or audio nodes the final node references: at most one reference video and three audio tracks. With a reference video every hop is 4.25 s (the first 5.17 s); otherwise 10.625 s (the first 11.54 s).",
@@ -28158,6 +28188,7 @@
           "videoModelConfigId",
           "imageModelConfigId",
           "aspectRatio",
+          "characterPrompt",
           "referenceItemIds",
           "rows",
           "position",
@@ -28249,7 +28280,7 @@
               }
             ],
             "default": null,
-            "description": "Storyboard image prompt. Adds an editable prompt card and an image node connected to this row's hop node.",
+            "description": "Keyframe image prompt. Adds an editable prompt card and an image node that edits from the character sheet and the previous row's keyframe, connected to this row's hop node.",
             "title": "Imageprompt"
           },
           "title": {

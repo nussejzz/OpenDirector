@@ -23,28 +23,97 @@ receives exactly one prompt. The node prompt decides which prompt each hop gets:
 
 When the user wants storyboard images per shot, wants to review the video hop by
 hop, or will edit and regenerate single hops, lay the story out as a board
-instead of one JSON prompt. Run `longVideo.createBoard` with one row per hop:
+instead of one JSON prompt. Run `longVideo.createBoard` with one row per hop. The
+row count sets the length and every row has its hop's length (table below): at
+most 28 image-only rows, or 70 with a reference video (about 5 minutes).
+`referenceItemIds` lists the canvas reference video and audio nodes for the final
+node; pictures belong to rows, never to the final node.
 
-- `rows[].videoPrompt` is that hop's segment prompt, written by the rules below.
-  `<Picture n>` means the n-th image connected to that row's hop node; numbering
-  restarts in every row. With a reference video on the final node, `<Video 1>` is
-  that hop's slice of it.
-- `rows[].imagePrompt` (optional) is an H3-Image prompt for the hop's storyboard
-  image: the key frame of that hop, restating style, setting, lighting and each
-  character's look. It becomes an editable prompt card connected to an image node
-  that is connected to the hop node.
-- The row count sets the length; every row has its hop's length (table below).
-  At most 28 image-only rows or 70 rows with a reference video (about 5 minutes).
-- `referenceItemIds` lists the canvas reference video and audio nodes for the
-  final node. Storyboard images belong to rows, never to the final node.
+### Pictures: one character sheet, chained keyframes
 
-Then generate the rows' image nodes and let the user choose: the images connected
-to a row's hop node are the ones that hop uses (up to 9). Generate the final node
-to run every row; each hop's clip lands on its row's hop node as soon as the
-service finishes it, and the spliced video lands on the final node. To change hop
-k, edit row k's prompt card, images or video prompt, then generate row k's hop
-node: hop k and every later hop are regenerated, earlier hops are kept. Adding or
-removing rows, or the reference video, needs a new run from the final node.
+- `characterPrompt` is an H3-Image prompt for one character sheet of every
+  recurring character and key prop, in the film's exact style, on a plain
+  light-gray background: full-body front, side and back views on one ground line,
+  front and side head close-ups, the props, the same lighting on every view, and
+  no other text, scenery or people. Give one whenever a character appears in more
+  than one row; without it every keyframe invents the character again.
+- `rows[].imagePrompt` is the keyframe of the shot the hop opens on (the first
+  row) or cuts to (later rows). It is an edit: Picture 1 is the sheet and
+  Picture 2 is the previous row's keyframe. Write it as "Picture 1 is the
+  character sheet and Picture 2 is the previous keyframe. Create the keyframe
+  of ...", describing the composition, camera angle, framing, poses, expressions
+  and props, then "Same style, setting, lighting and colors as Picture 2; the
+  characters match Picture 1 exactly; no text." The first row has no previous
+  keyframe, and without a sheet the previous keyframe is Picture 1.
+- Give no `imagePrompt` to a row whose hop continues the previous shot without a
+  cut: its keyframe would pull the hop away from the frames it continues.
+- In a hop prompt, `<Picture 1>` is the sheet and `<Picture 2>` the row's
+  keyframe; without a sheet the keyframe is `<Picture 1>`.
+
+### Hop prompts
+
+`rows[].videoPrompt` is one hop's MiniMax-H3 Ref2VA prompt with its six sections
+in this order. Write every prompt on the board (sheet, keyframes and hops) in
+English, whatever language the user writes in. Keep dialogue verbatim in its own
+language inside `<d>[Chinese] ...</d>`. This replaces the companion skill's rule
+to keep the draft's language. A hop prompt runs 2,000–4,000 characters, because
+every hop restates everything it needs:
+
+```text
+subject_definitions:
+<Subject 1> is the ... from the character sheet in <Picture 1>, with ... (full look and wardrobe).
+<Subject 2> is the ... setting in <Picture 2>, with ... (layout, props, light).
+<Picture 2> is the first-frame anchor of [Shot 1], defining the framing, poses and colors.
+
+summary:
+[keyframe completion + reference generation] One or two sentences on what this hop shows.
+
+retention_analysis:
+<Picture 2> ([Shot 1] first frame): fully_preserved - the first frame matches <Picture 2> in composition, pose and colors.
+<Subject 1> (appears in [Shot 1]): fully_preserved - face, look and wardrobe follow <Picture 1>; the sheet's gray background, labels and multiple views are not carried into the video.
+
+detailed_description:
+One line on the film's look (style, palette, light), the same line in every hop.
+[Shot 1] ... (framing, action with timings, camera movement with amplitude and speed, dialogue with speaker ids)
+[Shot 2] At about 00:05.500, the shot cuts to ...
+There are no subtitles or captions anywhere in the video, and the bottom of the frame stays clear of any text.
+
+overall_soundscape:
+The sounds the characters hear in this hop.
+
+non_diegetic_music:
+N/A
+```
+
+Continuity between hops:
+
+- **The first hop** opens on its keyframe, as above.
+- **Every later hop** starts with the last 22 frames (about 0.9 s) of the hop
+  before it, pinned by the service. Its `[Shot 1]` continues the previous hop's
+  last shot: the same framing, the same subjects in the same places and states,
+  restated in full and written as "... continues". Never call the row's keyframe
+  the first frame, and never write "continue <Picture 2>".
+  - With a keyframe, the hop cuts to it at 00:01.500 or later:
+    `[Shot 2] At about 00:01.500, the film cuts to the framing of <Picture 2>: ...`.
+    Its retention line is `<Picture 2> ([Shot 2] first frame): fully_preserved - ...`
+    and its summary tag is `[reference generation]`.
+  - Without a keyframe, the shot runs on for the whole hop.
+- Keep speaker ids, voices, wardrobe, props and their layout identical in every
+  hop. Every hop's `non_diegetic_music` is `N/A`; score the film on the timeline,
+  because music generated per hop breaks at every seam.
+
+### Generating a board
+
+Generate the sheet first, then the keyframes in row order, because each keyframe
+edits from the one before it. A `pipeline.start` over a selection of the sheet
+and keyframe nodes runs them in that order. Let the user review and choose: the
+images connected to a row's hop node are the ones that hop uses (up to 9).
+Generate the final node to run every row; each hop's clip lands on its row's hop
+node as soon as the service finishes it, and the spliced video lands on the
+final node. To change hop k, edit row k's prompt card, keyframe or video prompt,
+then generate row k's hop node: hop k and every later hop are regenerated, and
+earlier hops are kept. Adding or removing rows, or the reference video, needs a
+new run from the final node.
 
 ## Output format
 
@@ -132,6 +201,13 @@ of up to about 60 seconds, each starting from the reference images, and join the
 on the timeline.
 
 ## Prompt optimization output
+
+When the generation settings include `longVideoRow`, the node is one hop of a
+board. Return only that hop's prompt as plain text, in the six sections above
+and in English, never as JSON. When `continues` is true, open `[Shot 1]` by
+continuing the final shot of `previousPrompt`.
+
+Otherwise the node is a whole long video:
 
 When rewriting a draft for this model, return only the JSON object: no heading,
 no code fence and no notes. Keep every `[[OD_REF_n]]` marker exactly once, inside

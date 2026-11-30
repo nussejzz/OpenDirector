@@ -110,12 +110,12 @@ ROWS = [dict(imagePrompt='夜市面摊全景', videoPrompt='[Shot 1] <Picture 1>
         dict(imagePrompt='摊主特写', videoPrompt='[Shot 1] 镜头推近 <Picture 1> 中的摊主捞面。')]
 
 
-def create(project, configs, rows):
+def create(project, configs, rows, **extra):
     projects, pid, session = project
     video = saved(configs)
     image = configs.save('image', 'https://ark.test', 'image', 'key')
     receipt = send(projects, pid, 'longVideo.createBoard', session=session, title='夜市', videoModelConfigId=video['id'],
-                   imageModelConfigId=image['id'], aspectRatio='9:16', rows=rows)
+                   imageModelConfigId=image['id'], aspectRatio='9:16', rows=rows, **extra)
     assert receipt.status == 'applied', receipt
     return video
 
@@ -147,7 +147,7 @@ def connect(project, hop, item_id):
 def layout(tmp_path):
     project = new_project(tmp_path)
     configs = ModelConfigs(project[0].local.repository)
-    return project, create(project, configs, ROWS)
+    return project, create(project, configs, ROWS, characterPrompt='柴犬厨师和女生的角色设定图')
 
 
 @pytest.fixture
@@ -192,15 +192,26 @@ def test_a_board_lays_out_one_row_per_hop(layout):
     specs = {spec.id: spec for spec in snapshot.generationSpecs}
     assert specs[final.binding.objectRef.id].parameters.durationSeconds == pytest.approx(board_seconds(2, False))
     assert [specs[hop.binding.objectRef.id].parameters.durationSeconds for hop in hops] == [row_seconds(0, False), row_seconds(1, False)]
+
+    def sources(item):
+        refs = [ref for ref in snapshot.references if ref.targetSpecId == item.binding.objectRef.id]
+        return [ref.source.id for ref in sorted(refs, key=lambda ref: ref.order)]
+
+    header = [item for item in snapshot.canvasItems if item.parentId == group.id]
+    sheet = next(item for item in header if item.kind == 'image')
+    card = next(item for item in header if item.kind == 'text')
+    assert sheet.title == '角色设定图' and sources(sheet) == [card.id]
+    previous = None
     for hop in hops:
         row = [item for item in snapshot.canvasItems if item.parentId == hop.parentId]
         text = next(item for item in row if item.kind == 'text')
         image = next(item for item in row if item.kind == 'image')
-        refs = {ref.targetSpecId: ref for ref in snapshot.references}
-        assert refs[image.binding.objectRef.id].source.id == text.id
+        # A keyframe edits from the sheet and the keyframe before it; the hop sees the sheet, then its keyframe.
+        assert sources(image) == [text.id, sheet.id, *([previous.id] if previous else [])]
+        assert sources(hop) == [sheet.id, image.id]
         spec = specs[hop.binding.objectRef.id]
-        assert refs[spec.id].source.id == image.id and str(spec.modelConfigId) == video['id']
-        assert spec.promptContent is None and '<Picture 1>' in spec.prompt
+        assert str(spec.modelConfigId) == video['id'] and spec.promptContent is None and '<Picture 1>' in spec.prompt
+        previous = image
 
 
 @pytest.mark.anyio
@@ -345,3 +356,13 @@ def test_creating_a_board_replays_and_can_be_undone(tmp_path):
                           *(ver('reference', ref) for ref in after.references)], targetCommandId=request.commandId)
     assert undo.status == "applied", [issue.message for issue in undo.issues]
     assert not any(item.visible for item in projects.snapshot(pid).canvasItems)
+
+
+def test_prompt_optimization_sees_where_a_hop_sits_on_its_board(layout):
+    from opendirector.application.long_video_board import row_context
+    (projects, pid, _), _ = layout
+    snapshot, final, hops = nodes(projects, pid)
+    assert row_context(snapshot, final) is None
+    first, second = (row_context(snapshot, hop) for hop in hops)
+    assert first == dict(hop=1, rows=2, continues=False, previousPrompt=None)
+    assert second == dict(hop=2, rows=2, continues=True, previousPrompt=ROWS[0]['videoPrompt'])

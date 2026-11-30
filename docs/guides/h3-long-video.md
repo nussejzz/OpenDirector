@@ -93,6 +93,8 @@ To review a video hop by hop, give each shot its own storyboard images, or chang
   - a storyboard image node (H3-Image) connected to that card, which can generate several images;
   - the hop's **video node**. Its prompt is the hop's video prompt, and the images connected to it are the hop's references, up to 9. Images that are not connected are not used.
 
+The board can also take a character sheet prompt (`characterPrompt`). It adds a character sheet next to the final node and connects it to every row's storyboard image node and video node, so the people look the same in every hop. Each row's storyboard image is edited from the sheet and the previous row's image, so the storyboard carries on from row to row; generate the sheet first, then the rows' images in order. In a video node, `<Picture 1>` is the sheet and `<Picture 2>` the row's storyboard image; without a sheet the storyboard image is `<Picture 1>`. From the second hop on, a hop starts from the last 22 frames (about 0.9 s) of the hop before it, so its `[Shot 1]` continues where the previous hop ended, and the row's storyboard image is the first frame of the shot it cuts to afterwards.
+
 The row count sets the length, and each row lasts one hop (see the table above). A board holds at most 28 image-only rows, or 70 rows with a reference video, about 5 minutes. In a row's prompt, `<Picture n>` is the n-th image connected to that row's video node, numbered from 1 in every row. With a reference video, `<Video 1>` is the hop's slice of it.
 
 How generation works:

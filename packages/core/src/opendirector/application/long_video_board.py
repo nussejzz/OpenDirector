@@ -204,7 +204,7 @@ def check_board_adoption(snapshot, item, job):
     if member is None:
         return
     if board_busy(snapshot, member):
-        raise ContractError('h3_long_video_version', '长视频正在生成，请等它完成后再采用版本。', item.id)
+        raise _error('长视频正在生成，请等它完成后再采用版本。', item.id)
     if not board_version_in_final(snapshot, member, job):
         raise ContractError('h3_long_video_version', '长视频的成片和分镜行跟随长视频任务：只能采用当前成片里用到的版本；'
                             '其他版本可以预览、对比或导出，单跳编辑暂不能撤回。', item.id)

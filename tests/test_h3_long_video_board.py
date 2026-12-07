@@ -21,6 +21,7 @@ from opendirector.domain.h3_long_video import board_seconds, row_seconds
 from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.model_configs import ModelConfigs
 from opendirector.integrations.providers import GenerationProviders
+from opendirector_api.localization import localized_error_for_language
 from generation_helpers import new_project, settled
 from test_creation_canvas_service import media, send, ver
 from test_h3_long_video import clip, form_parts, saved  # noqa: F401  (clip is a fixture)
@@ -708,7 +709,9 @@ async def test_a_board_node_applies_only_the_version_its_final_video_uses(long_b
         assert receipt.status == 'accepted'
         kept = next(result for result in snapshot.results if result.jobId == row_jobs(snapshot, hops[0])[0].id)
         busy = select(project, hops[0], kept)
-        assert busy.status == 'rejected' and busy.issues[0].code == 'h3_long_video_version' and '正在生成' in busy.issues[0].message
+        assert busy.status == 'rejected' and busy.issues[0].code == 'h3_long_video_board' and '正在生成' in busy.issues[0].message
+        assert 'wait for a running board to finish' in localized_error_for_language(
+            'en-US', chinese=busy.issues[0].message, status=422, code=busy.issues[0].code)
         set_prompt(project, hops[1], '[Shot 1] 镜头推近 <Picture 1> 中的摊主擦汗。')
         for job_id in receipt.jobIds:
             await runner.recover(str(pid), str(job_id))

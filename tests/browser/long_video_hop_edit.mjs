@@ -37,6 +37,7 @@ function clip() {
 }
 
 const jobs = new Map(), calls = [];
+let hold = false;
 function advance(job) {
   if (job.status !== "queued" && job.status !== "running") return;
   job.status = "running";
@@ -86,7 +87,7 @@ const service = createServer(async (request, response) => {
     if (!job) return send(404, { error: { message: "no such job" } });
     const rest = match[2] ?? "";
     if (request.method === "GET" && !rest) {
-      advance(job);
+      if (!hold) advance(job);
       return send(200, job);
     }
     if (request.method === "POST" && rest === "/images") {
@@ -221,6 +222,8 @@ try {
   const select = async (id) => {
     const close = page.getByRole("button", { name: "Close generation panel", exact: true });
     if (await close.count()) await close.click();
+    await page.locator(".cw-workspace").focus();
+    await page.keyboard.press("Shift+1");
     await page.locator(`.react-flow__node[data-id="${id}"] .cw-node-heading`).first().click();
   };
   await until(async () => (await counts())[created.hopIds[1]] ?? 0, (value) => value >= 1, "first row versions");
@@ -236,6 +239,10 @@ try {
   await until(() => hopOnly.isEnabled(), Boolean, "hop-only button enabled");
   await hopOnly.click();
   await settledRun(2, "first hop-only run");
+  const seam = page.locator(`.react-flow__node[data-id="${created.hopIds[1]}"] .cw-seam-pill`);
+  await until(() => seam.getAttribute("title"),
+    (title) => title === "Revision 2 · head seam: frames match · tail seam: check the lock-in point", "row seam badge after one hop");
+  assert.equal(await seam.getAttribute("data-seam-status"), "review");
   await until(() => hopOnly.isEnabled(), Boolean, "hop-only button after first run");
   await page.locator(".cw-composer [contenteditable=true]").first().click();
   await page.keyboard.press("ControlOrMeta+Enter");
@@ -247,6 +254,8 @@ try {
   await until(() => hopOnly.isEnabled(), Boolean, "hop-only button before onward");
   await page.getByRole("button", { name: "Choose what to regenerate", exact: true }).click();
   const options = page.getByRole("dialog", { name: "Choose what to regenerate", exact: true });
+  const dialogue = options.getByText("Finish this hop's lines about a second before it ends; the end joins the next hop.", { exact: true });
+  await dialogue.waitFor();
   await options.getByRole("button", { name: /^Regenerate from this hop onward/ }).click();
   await settledRun(4, "onward run");
   const edits = calls.filter((item) => item.path === "/regen" || item.path === "/reroll");
@@ -258,9 +267,34 @@ try {
   await page.locator(".cw-selection-toolbar").waitFor();
   for (const name of ["Run pipeline", "Rerun all"])
     assert.equal(await page.locator(".cw-selection-toolbar").getByRole("button", { name, exact: true }).count(), 0);
-  const seam = page.locator(`.react-flow__node[data-id="${created.hopIds[1]}"] .cw-seam-pill`);
   await until(() => seam.getAttribute("title"), (title) => title === "Revision 4 · head seam: frames match · tail seam: frames match",
     "row seam badge after the onward run");
+
+  await select(created.hopIds[2]);
+  await hopOnly.waitFor();
+  await page.getByRole("button", { name: "Choose what to regenerate", exact: true }).click();
+  await options.getByText("The hops before it stay as they are. There is no next hop, so this is the same as regenerating onward.",
+    { exact: true }).waitFor();
+  assert.equal(await dialogue.count(), 0);
+  await page.keyboard.press("Escape");
+
+  hold = true;
+  await select(created.hopIds[1]);
+  await until(() => hopOnly.isEnabled(), Boolean, "hop-only button before a held run");
+  await hopOnly.click();
+  await until(async () => calls.filter((item) => item.path === "/regen").length, (count) => count === 3, "held hop-only run");
+  await page.evaluate(async ({ projectId, hopId }) => {
+    const { creationClient, objectVersion } = await import("/src/backend/creationClient.ts");
+    const client = creationClient(projectId);
+    await client.refresh();
+    const item = client.snapshot.canvasItems.find((value) => value.id === hopId);
+    const spec = client.snapshot.generationSpecs.find((value) => value.id === item.binding.objectRef.id);
+    const receipt = await client.command("generationSpec.setPrompt", { specId: spec.id, prompt: `${spec.prompt} The cook smiles.` },
+      [objectVersion("generation_spec", spec)]);
+    if (receipt.status !== "applied") throw Error(JSON.stringify(receipt));
+  }, { projectId, hopId: created.hopIds[1] });
+  hold = false;
+  await settledRun(5, "hop-only run after the prompt changed");
   await page.close();
 
   const zh = await browser.newPage({ locale: "zh-CN", viewport: { width: 1440, height: 900 } });
@@ -278,6 +312,8 @@ try {
   const pick = async (id) => {
     const close = zh.getByRole("button", { name: "关闭生成面板", exact: true });
     if (await close.count()) await close.click();
+    await zh.locator(".cw-workspace").focus();
+    await zh.keyboard.press("Shift+1");
     await zh.locator(`.react-flow__node[data-id="${id}"] .cw-node-heading`).first().click();
   };
   await pick(created.hopIds[0]);
@@ -292,9 +328,97 @@ try {
   await history.getByText("单跳编辑暂不能撤回：旧版本可以预览、对比和导出。", { exact: true }).waitFor();
   await history.getByText("成片当前使用", { exact: true }).waitFor();
   await history.getByText("第 3 版 · 只改本跳 · 前接缝帧一致 · 后接缝进入点需复核", { exact: true }).waitFor();
-  assert.equal(await history.getByRole("button", { name: "应用到当前节点", exact: true }).count(), 0);
+  await history.getByText("第 4 版 · 往后重做 · 前接缝帧一致 · 后接缝帧一致", { exact: true }).waitFor();
+  const apply = history.getByRole("button", { name: "应用到当前节点", exact: true });
+  const blocked = history.getByText("长视频的成片和分镜行跟随长视频任务：只能采用当前成片里用到的版本；其他版本可以预览、对比或导出。",
+    { exact: true });
+  const version = (text) => history.locator("article.cw-version-entry", { hasText: text }).locator(".cw-video-version-choice");
+  await until(async () => (await apply.count()) && (await apply.isDisabled()), Boolean, "the shown version cannot be applied again");
+  assert.equal(await history.locator('article[data-current-version="true"]', { hasText: "第 4 版" }).count(), 1);
+  assert.equal(await blocked.count(), 0);
+  await version("第 5 版").click();
+  await until(() => apply.isEnabled(), Boolean, "the version the final video uses can be applied");
+  assert.equal(await history.locator("article.cw-version-entry", { hasText: "第 5 版" }).getByText("成片当前使用").count(), 1);
+  await version("第 3 版").click();
+  await blocked.waitFor();
+  assert.equal(await apply.count(), 0);
+  await zh.close();
+
+  const referenceId = crypto.randomUUID(), referencePath = `/api/creation/projects/${referenceId}`;
+  await call(referencePath + "/commands", { projectId: referenceId, commandId: crypto.randomUUID(), type: "project.create",
+    payload: { name: `Long-video references ${referenceId.slice(0, 8)}` } });
+  const media = (args) => {
+    const made = spawnSync("ffmpeg", ["-v", "error", ...args, "pipe:1"]);
+    assert.equal(made.status, 0, made.stderr.toString());
+    return made.stdout.toString("base64");
+  };
+  const clip3 = media(["-f", "lavfi", "-i", "color=c=red:s=64x36:r=24", "-t", "3", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+    "-movflags", "frag_keyframe+empty_moov", "-f", "mp4"]);
+  const voice = media(["-f", "lavfi", "-i", "sine=frequency=440:duration=3", "-f", "wav"]);
+  const references = await browser.newPage({ locale: "en-US", viewport: { width: 1440, height: 900 } });
+  references.setDefaultTimeout(20000);
+  references.on("pageerror", (error) => errors.push(error.message));
+  await references.addInitScript(() => {
+    localStorage.setItem("opendirector.locale.v1", "en-US");
+    localStorage.setItem("opendirector.modelSetup.v1", "dismissed");
+  });
+  await references.goto(`${base}/ai-tool/ai-canvas/${referenceId}`);
+  await references.getByText("Saved on this device", { exact: true }).waitFor();
+  const [clipId, voiceId] = await references.evaluate(async ({ projectId, clip, voice }) => {
+    const { creationClient } = await import("/src/backend/creationClient.ts");
+    const client = creationClient(projectId);
+    const operations = [];
+    for (const [kind, data, type, title, x] of [["video", clip, "video/mp4", "Reference clip", 0], ["audio", voice, "audio/wav", "Voice", 420]]) {
+      const bytes = Uint8Array.from(atob(data), (value) => value.charCodeAt(0));
+      const asset = await client.importBlob(new Blob([bytes], { type }), `${title}.${kind === "video" ? "mp4" : "wav"}`, kind);
+      operations.push({ type: "canvas.show", payload: { item: {
+        id: crypto.randomUUID(), projectId, kind, title, position: { x, y: 0 }, binding: { role: "material", objectRef: asset },
+      } } });
+    }
+    const shown = await client.command("creation.batch", { operations });
+    if (shown.status !== "applied") throw Error(JSON.stringify(shown));
+    return operations.map((operation) => operation.payload.item.id);
+  }, { projectId: referenceId, clip: clip3, voice });
+  await references.locator(`.react-flow__node[data-id="${voiceId}"]`).waitFor();
+  await references.locator(".cw-workspace").focus();
+  await references.keyboard.press("Shift+1");
+  await references.locator(`.react-flow__node[data-id="${clipId}"] .cw-node-heading`).first().click();
+  await references.locator(`.react-flow__node[data-id="${voiceId}"] .cw-node-heading`).first().click({ modifiers: ["Shift"] });
+  await until(() => references.locator(".react-flow__node.selected").count(), (count) => count === 2, "both references selected");
+  const empty = await references.evaluate(() => {
+    const pane = document.querySelector(".react-flow__pane").getBoundingClientRect();
+    for (let y = pane.bottom - 120; y > pane.top + 120; y -= 40)
+      for (let x = pane.left + 160; x < pane.right - 80; x += 40)
+        if (document.elementFromPoint(x, y)?.classList.contains("react-flow__pane")) return { x, y };
+    return null;
+  });
+  assert.ok(empty, "an empty point on the canvas");
+  await references.mouse.dblclick(empty.x, empty.y);
+  await references.getByRole("menuitem", { name: "New long-video board", exact: true }).click();
+  const referenceDialog = references.getByRole("dialog", { name: "New long-video board", exact: true });
+  await referenceDialog.getByText("Final video references: Reference clip, Voice", { exact: true }).waitFor();
+  await referenceDialog.getByText("Total 5.2 s · Up to 70 rows", { exact: true }).waitFor();
+  await referenceDialog.getByLabel("Video model", { exact: true }).selectOption(video.id);
+  await referenceDialog.getByLabel("Row 1 video prompt", { exact: true }).fill("[Shot 1] <Video 1> The cook waves at the camera.");
+  await referenceDialog.getByRole("button", { name: "Create", exact: true }).click();
+  await referenceDialog.waitFor({ state: "detached" });
+  const withReferences = await until(() => call(referencePath),
+    (snapshot) => snapshot.canvasItems.some((item) => item.longVideo?.role === "board"), "board with references");
+  const referenceBoard = withReferences.canvasItems.find((item) => item.longVideo?.role === "board");
+  const finalItem = withReferences.canvasItems.find((item) => item.parentId === referenceBoard.id && item.kind === "video");
+  const finalSpec = withReferences.generationSpecs.find((spec) => spec.id === finalItem.binding.objectRef.id);
+  assert.deepEqual(withReferences.references.filter((ref) => ref.active && ref.targetSpecId === finalSpec.id)
+    .map((ref) => ref.source.id).sort(), [clipId, voiceId].sort());
+  assert.equal(finalSpec.parameters.durationSeconds, 124 / 24);
+  const onlyRow = withReferences.canvasItems.find((item) => item.longVideo?.role === "row");
+  const onlyHop = withReferences.canvasItems.find((item) => item.parentId === onlyRow.id && item.kind === "video");
+  await references.locator(".cw-workspace").focus();
+  await references.keyboard.press("Shift+1");
+  await references.locator(`.react-flow__node[data-id="${onlyHop.id}"] .cw-node-heading`).first().click();
+  await references.getByRole("button", { name: "Regenerate from this hop onward", exact: true }).waitFor();
+  await references.getByText("Fixed hop length: 5.167 s, then 4.25 s each", { exact: true }).waitFor();
   assert.deepEqual(errors, []);
-  console.log(JSON.stringify({ projectId, edits: edits.map((item) => item.path), counts: after }));
+  console.log(JSON.stringify({ projectId, referenceId, edits: edits.map((item) => item.path), counts: after }));
 } finally {
   await browser.close();
   service.close();

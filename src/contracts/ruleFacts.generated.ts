@@ -60,7 +60,15 @@ export const RULE_FACTS = {
   "h3LongVideoRowLimit": {
     "image": 28,
     "video": 70
-  }
+  },
+  "h3LongVideoRatios": [
+    "16:9",
+    "9:16",
+    "1:1",
+    "4:3",
+    "3:4",
+    "21:9"
+  ]
 } as const;
 
 function unique(values: readonly string[]): string[] {

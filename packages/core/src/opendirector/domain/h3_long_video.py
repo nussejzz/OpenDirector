@@ -9,11 +9,12 @@ import math
 import re
 
 from opendirector.domain.projects import ProjectError
-from opendirector.domain.rule_facts import LONG_VIDEO_FPS, LONG_VIDEO_HOP_FRAMES, LONG_VIDEO_ROW_LIMIT, LONG_VIDEO_SECONDS_MAX
+from opendirector.domain.rule_facts import (LONG_VIDEO_FPS, LONG_VIDEO_HOP_FRAMES, LONG_VIDEO_RATIOS, LONG_VIDEO_ROW_LIMIT,
+                                            LONG_VIDEO_SECONDS_MAX)
 
 H3_LONG_VIDEO_MODEL = 'ref2va-long'
 H3_LONG_VIDEO_RESOLUTION = '768P'
-H3_LONG_VIDEO_RATIOS = ('16:9', '9:16', '1:1', '4:3', '3:4', '21:9')
+H3_LONG_VIDEO_RATIOS = LONG_VIDEO_RATIOS
 # Capabilities reach down to one continuation hop with a reference video (4.25 s); a whole job starts at 5 s.
 H3_LONG_VIDEO_SECONDS = (4, LONG_VIDEO_SECONDS_MAX)
 H3_LONG_VIDEO_JOB_SECONDS = (5, LONG_VIDEO_SECONDS_MAX)

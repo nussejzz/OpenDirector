@@ -3,6 +3,7 @@ import asyncio
 from io import BytesIO
 import json
 import re
+from typing import get_args
 from uuid import uuid4
 
 import httpx
@@ -15,7 +16,7 @@ from opendirector.application.creation_history import CreationHistory
 from opendirector.application.creation_node_versions import blocking_version_jobs
 from opendirector.application.creation_pipeline import PipelineExecutor
 from opendirector.application.creation_tool_assets import CreationToolAssets
-from opendirector.domain.creation.commands import parse_command
+from opendirector.domain.creation.commands import LongVideoBoardCreate, parse_command
 from opendirector.domain.creation.index import object_index
 from opendirector.domain.creation.pipeline import GroupPipelineScope, SelectionPipelineScope, compile_pipeline
 from opendirector.domain.h3_long_video import board_row_limit, board_seconds, row_seconds
@@ -259,6 +260,7 @@ def test_the_browser_reads_a_board_s_hop_frames_and_row_limit_from_the_shared_fa
         assert board_seconds(3, has_video) == (first + 2 * step) / facts['h3LongVideoFps']
         assert facts['h3LongVideoRowLimit'][kind] == board_row_limit(has_video)
     assert (board_row_limit(False), board_row_limit(True)) == (28, 70)
+    assert facts['h3LongVideoRatios'] == list(get_args(LongVideoBoardCreate.model_fields['aspectRatio'].annotation))
 
 
 def test_a_board_lays_out_one_row_per_hop(layout):

@@ -61,6 +61,7 @@ LONG_VIDEO_SECONDS_MAX = 300
 # A long-video board row is one continuation hop: frames of the first hop, then
 # the new frames of each later one, for image-only boards and with a reference video.
 LONG_VIDEO_FPS = 24
+LONG_VIDEO_RATIOS = ('16:9', '9:16', '1:1', '4:3', '3:4', '21:9')
 LONG_VIDEO_HOP_FRAMES = {'image': (277, 255), 'video': (124, 102)}
 LONG_VIDEO_ROW_LIMIT = {kind: 1 + (LONG_VIDEO_SECONDS_MAX * LONG_VIDEO_FPS - first) // step
                         for kind, (first, step) in LONG_VIDEO_HOP_FRAMES.items()}
@@ -105,6 +106,7 @@ def facts_payload():
         'h3LongVideoFps': LONG_VIDEO_FPS,
         'h3LongVideoHopFrames': {kind: list(frames) for kind, frames in LONG_VIDEO_HOP_FRAMES.items()},
         'h3LongVideoRowLimit': LONG_VIDEO_ROW_LIMIT,
+        'h3LongVideoRatios': list(LONG_VIDEO_RATIOS),
     }
 
 

@@ -48,4 +48,5 @@ export const canvas = {
   "canvas.seam.side.none": "none",
   "canvas.seam.title": "Revision {revision} · head seam: {head} · tail seam: {tail}",
   "canvas.seam.titleFinal": "Revision {revision} · all seams: {status}",
+  "canvas.menu.newLongVideoBoard": "New long-video board",
 } as const;

@@ -156,3 +156,70 @@
   font-size: 11px;
   line-height: 1.4;
 }
+
+.cw-project-dialog.cw-long-video-dialog {
+  width: min(560px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
+  overflow: auto;
+}
+.cw-long-video-dialog :is(select, textarea) {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 9px;
+  font: inherit;
+  border: 1px solid #ffffff20;
+  border-radius: 8px;
+  background: #19191b;
+  color: inherit;
+}
+.cw-long-video-dialog textarea {
+  resize: vertical;
+  line-height: 1.45;
+}
+.cw-long-video-dialog-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 10px 0;
+}
+.cw-long-video-dialog-grid label {
+  margin-bottom: 4px;
+}
+.cw-long-video-dialog-rows {
+  margin: 0 0 10px;
+  padding: 0;
+  border: 0;
+}
+.cw-long-video-dialog-rows legend {
+  margin-bottom: 6px;
+  padding: 0;
+}
+.cw-long-video-dialog-row {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 8px;
+  padding: 8px;
+  border: 1px solid #ffffff14;
+  border-radius: 8px;
+}
+.cw-long-video-dialog-row-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+}
+.cw-project-dialog .cw-long-video-dialog-row-heading button {
+  display: inline-flex;
+  padding: 4px;
+}
+.cw-project-dialog .cw-long-video-dialog-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.cw-project-dialog p.cw-long-video-dialog-total {
+  color: inherit;
+}
+:root[data-theme="light"] .cw-long-video-dialog :is(.cw-long-video-dialog-row, select, textarea) {
+  border-color: #d7dbe3;
+}

@@ -44,6 +44,7 @@ type CreationActions = {
   onAssets: () => void;
   onUpload: () => void;
   onImportUrl?: () => void;
+  onLongVideoBoard?: () => void;
 };
 
 export function CreationMenuContent({
@@ -51,6 +52,7 @@ export function CreationMenuContent({
   onAssets,
   onUpload,
   onImportUrl,
+  onLongVideoBoard,
   allowedKinds,
 }: CreationActions & {
   allowedKinds?: readonly CanvasNodeKind[];
@@ -91,6 +93,12 @@ export function CreationMenuContent({
             <span>{t(tool.labelKey)}</span>
           </button>
         ),
+      )}
+      {!allowedKinds && onLongVideoBoard && (
+        <button role="menuitem" onClick={onLongVideoBoard}>
+          <CanvasIcon name="video" size={18} />
+          <span>{t("canvas.menu.newLongVideoBoard")}</span>
+        </button>
       )}
       {!allowedKinds && (
         <>
@@ -226,6 +234,9 @@ export function CanvasCreationMenu({
     onUpload: () => run(actions.onUpload),
     onImportUrl: actions.onImportUrl
       ? () => run(actions.onImportUrl!)
+      : undefined,
+    onLongVideoBoard: actions.onLongVideoBoard
+      ? () => run(actions.onLongVideoBoard!)
       : undefined,
   };
   const shortcuts = navigator.platform.includes("Mac")

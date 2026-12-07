@@ -48,4 +48,5 @@ export const canvas = {
   "canvas.seam.side.none": "无",
   "canvas.seam.title": "第 {revision} 版 · 前接缝{head} · 后接缝{tail}",
   "canvas.seam.titleFinal": "第 {revision} 版 · 全部接缝{status}",
+  "canvas.menu.newLongVideoBoard": "新建长视频分镜板",
 } as const;

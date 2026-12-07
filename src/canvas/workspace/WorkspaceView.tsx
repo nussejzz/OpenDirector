@@ -47,6 +47,7 @@ import { CanvasConnectionLine, CanvasConnectionPreview, CanvasInteractionOverlay
 
 import { CanvasCreationMenu, CreationMenuContent } from "../CanvasCreationMenu";
 import { VideoLinkDialog } from "../VideoLinkDialog";
+import { LongVideoBoardDialog } from "../LongVideoBoardDialog";
 import { CanvasFlowSurface } from "../CanvasFlowSurface";
 
 import { CanvasIcon } from "../CanvasIcon";
@@ -400,6 +401,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
   };
   const [exampleLoading, setExampleLoading] = useState(false);
   const [linkImportPoint, setLinkImportPoint] = useState<{ x: number; y: number } | null>(null);
+  const [boardDraft, setBoardDraft] = useState<{ position: { x: number; y: number }; references: CanvasNode[] } | null>(null);
   const exampleCatalog = useRef<Promise<ExampleEntry[]> | null>(null);
   const optimizedPrompts = useRef(new Map<string, string>());
   const loadExamples = () =>
@@ -2200,6 +2202,10 @@ export function WorkspaceView({ rt, editingState, editSession }: {
           }}
           onUpload={() => openFilePicker()}
           onImportUrl={readOnly ? undefined : () => setLinkImportPoint(menu.world)}
+          onLongVideoBoard={readOnly ? undefined : () => setBoardDraft({
+            position: menu.world,
+            references: doc.nodes.filter((node) => selected.includes(node.id) && (node.type === "video" || node.type === "audio")),
+          })}
           onPaste={() => void paste(menu.world)}
           onUndo={() => replayHistory()}
           onRedo={() => replayHistory(true)}
@@ -2784,6 +2790,19 @@ export function WorkspaceView({ rt, editingState, editSession }: {
         />
       )}
 
+      {boardDraft && (
+        <LongVideoBoardDialog
+          models={backendCatalog.models}
+          references={boardDraft.references}
+          onClose={() => setBoardDraft(null)}
+          onSubmit={async (payload) => {
+            const current = historyRef.current.present;
+            if (!(await persist(current, false))) throw new Error(t("canvas.workspace.error.saveFirst"));
+            await creationClient(current.id).command("longVideo.createBoard", { ...payload, position: boardDraft.position }, []);
+            notify(t("canvas.workspace.longVideoBoard.created"));
+          }}
+        />
+      )}
       {linkImportPoint && (
         <VideoLinkDialog
           onClose={() => setLinkImportPoint(null)}

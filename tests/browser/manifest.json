@@ -27,6 +27,12 @@
       "note": "Requires creation_server.py --http-generation-fixture --assistant-fixture. Bilingual image-count admission through real HTTP requests and assistant parameter rejection with preserved drafts."
     },
     {
+      "file": "long_video_hop_edit.mjs",
+      "httpGenerationFixture": true,
+      "lanes": ["extendedHttpFixture"],
+      "note": "Requires creation_server.py --http-generation-fixture. A board created from the canvas menu, generated through the real H3 long-video adapter against a loopback service; a row regenerates this hop only by button and keyboard, then onward from its menu, and both languages show the row choices and board versions."
+    },
+    {
       "file": "video_review_regressions.mjs",
       "httpGenerationFixture": true,
       "lanes": [

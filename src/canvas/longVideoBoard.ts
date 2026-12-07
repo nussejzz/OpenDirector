@@ -176,3 +176,9 @@ export function versionSeams(version: LongVideoVersion): { side: "head" | "tail"
     CHECKED.has((value as { status?: string }).status ?? "") ? (value as { status: SeamState }).status : "unchecked";
   return (["head", "tail"] as const).flatMap((side) => facts[side] ? [{ side, state: state(facts[side]) }] : []);
 }
+
+/** What a board node's version history offers for one version: apply it, nothing new, or why it cannot. */
+export function boardVersionAction(version: Pick<LongVideoVersion, "inFinal"> | null | undefined, current: boolean) {
+  if (current) return "current" as const;
+  return version?.inFinal ? "apply" as const : "blocked" as const;
+}

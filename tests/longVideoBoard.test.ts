@@ -7,6 +7,7 @@ import {
   boardRowLimit,
   boardRowOf,
   boardSeconds,
+  boardVersionAction,
   hopScopes,
   longVideoMarker,
   seamBadges,
@@ -108,6 +109,14 @@ test("a version names its run and the seams it recorded", () => {
   assert.deepEqual(versionSeams({ ...row, seams: null }), []);
   assert.deepEqual(versionSeams({ ...row, hop: null, seams: { seams: [seam(1, "match"), seam(2, "mismatch")] } }),
     [{ side: "all", state: "mismatch" }]);
+});
+
+test("a board node applies only a version the final video uses that the node does not show yet", () => {
+  assert.equal(boardVersionAction({ inFinal: true }, false), "apply");
+  assert.equal(boardVersionAction({ inFinal: false }, false), "blocked");
+  assert.equal(boardVersionAction(null, false), "blocked");
+  assert.equal(boardVersionAction({ inFinal: true }, true), "current");
+  assert.equal(boardVersionAction({ inFinal: false }, true), "current");
 });
 
 test("seam badges follow the result the final node shows", () => {

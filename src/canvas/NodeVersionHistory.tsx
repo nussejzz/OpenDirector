@@ -29,7 +29,7 @@ import {
   artifactRoleKey,
 } from "./artifactLabel.ts";
 import type { MessageKey } from "../i18n/types.ts";
-import { versionSeams, type LongVideoVersion, type SeamState } from "./longVideoBoard.ts";
+import { boardVersionAction, versionSeams, type LongVideoVersion, type SeamState } from "./longVideoBoard.ts";
 
 export interface NodeVersion {
   asset: Asset;
@@ -512,8 +512,9 @@ export function NodeVersionHistory({
     ? (viewport.height - height) / 2
     : Math.max(16, Math.min(anchor.top, viewport.height - height - 16));
   const current = listing?.versions.find((row) => row.asset.id === selected);
-  const boardApplicable = !longVideoBoard ||
-    Boolean(current?.longVideo?.inFinal && current.asset.id !== listing?.currentAssetId);
+  const boardAction = longVideoBoard && current
+    ? boardVersionAction(current.longVideo, current.asset.id === listing?.currentAssetId)
+    : "apply";
   return (
     <dialog
       ref={dialog}
@@ -716,11 +717,11 @@ export function NodeVersionHistory({
                 : t("canvasNodes.version.stopJobs")}
             </button>
           )}
-          {boardApplicable ? <button
+          {boardAction !== "blocked" ? <button
             className="cw-version-apply"
             title={video ? t("canvasNodes.version.hint") : undefined}
             disabled={
-              readOnly || busy || stale || blockingJobIds.length > 0 ||
+              boardAction === "current" || readOnly || busy || stale || blockingJobIds.length > 0 ||
               !current?.available || listing?.item.locked ||
               !adoptableVersion(current ?? {})
             }

@@ -11,9 +11,11 @@ import pytest
 
 from opendirector.application.creation_canvas import asset_ref
 from opendirector.application.creation_generation import CreationGeneration
+from opendirector.application.creation_history import CreationHistory
 from opendirector.application.creation_pipeline import PipelineExecutor
 from opendirector.application.creation_tool_assets import CreationToolAssets
 from opendirector.domain.creation.commands import parse_command
+from opendirector.domain.creation.index import object_index
 from opendirector.domain.creation.pipeline import GroupPipelineScope, SelectionPipelineScope
 from opendirector.domain.h3_long_video import board_seconds, row_seconds
 from opendirector.domain.projects import ProjectError
@@ -33,10 +35,14 @@ def anyio_backend():
 
 
 class Service:
-    """The long-video service: each poll finishes one hop; a re-roll key names the revision it made."""
+    """The long-video service: each poll finishes one hop; a re-roll or regen key names the revision it made.
 
-    def __init__(self, clip, *, reject_create=False):
+    A regen can be refused with ``refuse`` (status, error) or fail as it runs with ``fail`` (error).
+    """
+
+    def __init__(self, clip, *, reject_create=False, refuse=None, fail=None):
         self.jobs, self.calls, self.clip, self.reject_create = {}, [], clip, reject_create
+        self.refuse, self.fail = refuse, fail
 
     def handle(self, request):
         self.calls.append(request)
@@ -49,8 +55,8 @@ class Service:
             board = json.loads(fields['storyboard'])
             images = [data for name, filename, data in parts if name == 'images']
             self.jobs.setdefault(fields['id'], dict(
-                id=fields['id'], status='queued', revision=1, rerolls=[], fields=fields, board=board, images=images,
-                hops=[dict(i=k, status='queued', tries=[], done={}) for k in range(len(board['segments']))]))
+                id=fields['id'], status='queued', revision=1, rerolls=[], revisions={}, fields=fields, board=board, images=images,
+                hops=[dict(i=k, status='queued', r=None, tries=[], done={}) for k in range(len(board['segments']))]))
             return httpx.Response(202, json={'id': fields['id'], 'job': {}, 'queue_position': 0})
         match = re.fullmatch(r'/api/jobs/([^/]+)(/.*)?', path)
         job, rest = self.jobs.get(match[1]), match[2] or ''
@@ -79,6 +85,20 @@ class Service:
                 job['rerolls'].append(prior)
             return httpx.Response(200, json={'id': job['id'], 'revision': prior['revision'], 'from_hop': prior['hop'],
                                              'to_hop': prior['until']})
+        if method == 'POST' and rest == '/regen':
+            body = json.loads(request.content)
+            assert set(body) == {'hop', 'key', 'prompt', 'images', 'seed'} and body['seed'] in {'new', 'keep'}
+            if self.refuse:
+                return httpx.Response(self.refuse[0], json={'error': self.refuse[1]})
+            prior = next((item for item in job['rerolls'] if item['key'] == body['key']), None)
+            if prior is None:
+                job['revision'] += 1
+                job['status'] = 'queued'
+                job['hops'][body['hop']]['status'] = 'queued'
+                prior = dict(key=body['key'], revision=job['revision'], hop=body['hop'], until=body['hop'], mode='regen', body=body)
+                job['rerolls'].append(prior)
+            return httpx.Response(202, json={'id': job['id'], 'revision': prior['revision'], 'from_hop': prior['hop'],
+                                             'to_hop': prior['until'], 'mode': 'regen', 'tail': True, 'head': True})
         if method == 'GET' and rest.startswith('/hops/'):
             return httpx.Response(200, content=self.clip)
         if method == 'GET' and rest.startswith('/file/final_v'):
@@ -89,18 +109,36 @@ class Service:
         return [str(request.url).split('/api/jobs/', 1)[1] for request in self.calls
                 if request.method == 'GET' and ('/hops/' in request.url.path or '/file/' in request.url.path)]
 
-    @staticmethod
-    def step(job):
+    def step(self, job):
         if job['status'] not in {'queued', 'running'}:
             return
         job['status'] = 'running'
+        revision = str(job['revision'])
+        edit = next((item for item in job['rerolls'] if str(item['revision']) == revision and item.get('mode') == 'regen'), None)
         slot = next((slot for slot in job['hops'] if slot['status'] == 'queued'), None)
         if slot is None:
-            job.update(status='completed', final=f'final_v{job["revision"]}.mp4')
+            for value in job['hops']:
+                value['done'].setdefault(revision, value['r'])
+            locked = edit is not None and edit['hop'] + 1 < len(job['hops'])
+            job['revisions'][revision] = dict(
+                mode='regen' if edit else 'chain', tries=[value['r'] for value in job['hops']],
+                seams=[dict(hop=k, video_identical=True, audio_xcorr=0.99512, audio_lag_samples=0, overlap_ok=True,
+                            entry=dict(F=255, W=4.2, entry=3.1, step_db=1.5, lf_db=2.0, flag='review', null={}, version=1)
+                            if locked and k == edit['hop'] + 1 else None,
+                            status='review' if locked and k == edit['hop'] + 1 else 'match') for k in range(1, len(job['hops']))],
+                tail_lock=dict(hop=edit['hop'], frames=[260, 277], identical=True) if locked else None)
+            job.update(status='completed', final=f'final_v{revision}.mp4')
+            return
+        if edit is not None and self.fail:
+            edit['error'] = self.fail
+            slot['status'] = 'completed'
+            job['status'] = 'failed'
             return
         attempt = len(slot['tries'])
         slot['tries'].append(dict(r=attempt, rev=job['revision']))
-        slot['done'][str(job['revision'])] = attempt
+        slot['r'] = attempt
+        if edit is None:
+            slot['done'][revision] = attempt
         slot['status'] = 'completed'
 
 
@@ -527,4 +565,185 @@ async def test_a_pipeline_cannot_run_a_board_s_video_nodes(layout):
         assert not any({'board', 'hop'} & set(job.adapterParameters) for job in projects.snapshot(pid).jobs)
     finally:
         await pipelines.close()
+        await runner.close()
+
+
+def set_prompt(project, item, prompt):
+    projects, pid, session = project
+    snapshot = projects.snapshot(pid)
+    spec = next(spec for spec in snapshot.generationSpecs if spec.id == item.binding.objectRef.id)
+    assert send(projects, pid, 'generationSpec.setPrompt', session=session, versions=[ver('generation_spec', spec)],
+                specId=spec.id, prompt=prompt).status == 'applied'
+
+
+def leads(snapshot):
+    return sorted((job for job in snapshot.jobs if 'board' in job.adapterParameters), key=lambda job: job.createdAt)
+
+
+def row_jobs(snapshot, item):
+    return sorted((job for job in snapshot.jobs if job.originItemId == item.id), key=lambda job: job.createdAt)
+
+
+def facts(job):
+    return job.technicalCheck.facts['h3LongVideo']
+
+
+def everything(snapshot):
+    return [ver(kind, obj) for (kind, _), obj in object_index(snapshot).items()]
+
+
+def apply_version(project, item, asset):
+    projects, pid, session = project
+    return send(projects, pid, 'canvas.applyVersion', session=session, versions=everything(projects.snapshot(pid)),
+                itemId=item.id, asset=asset_ref(asset))
+
+
+def select(project, item, result):
+    projects, pid, session = project
+    snapshot = projects.snapshot(pid)
+    spec = next(spec for spec in snapshot.generationSpecs if spec.id == item.binding.objectRef.id)
+    return send(projects, pid, 'result.select', session=session, versions=[ver('generation_spec', spec)],
+                specId=spec.id, resultId=result.id)
+
+
+@pytest.mark.anyio
+async def test_this_hop_only_regenerates_one_hop_between_its_neighbours(long_board, clip):
+    project, runner, _, pictures = long_board
+    projects, pid, session = project
+    service = Service(clip)
+    serve(runner, service)
+    try:
+        _, final, hops = nodes(projects, pid)
+        await ran(runner, projects, pid, session, final)
+        snapshot = projects.snapshot(pid)
+        spec = next(spec for spec in snapshot.generationSpecs if spec.id == hops[1].binding.objectRef.id)
+        old = next(ref for ref in snapshot.references if ref.targetSpecId == spec.id)
+        assert send(projects, pid, 'reference.remove', session=session,
+                    versions=[ver('generation_spec', spec), ver('reference', old)], referenceId=old.id).status == 'applied'
+        connect(project, hops[1], place(project, hops[1].parentId, pictures[3], '新分镜图'))
+        set_prompt(project, hops[1], '[Shot 1] 镜头推近 <Picture 1> 中的摊主转身鞠躬。')
+        before = len(service.calls)
+        receipt = await ran(runner, projects, pid, session, hops[1], longVideoScope='hop', longVideoSeed='keep')
+        assert len(receipt.jobIds) == 2
+        snapshot, final, hops = nodes(projects, pid)
+        first, second = leads(snapshot)
+        base = first.externalTaskId
+        assert second.status == 'succeeded' and second.externalTaskId == f'{base}.r2'
+        posts = [request for request in service.calls[before:] if request.method == 'POST']
+        assert [request.url.path.rsplit('/', 1)[1] for request in posts] == ['images', 'regen']
+        assert [data for name, _, data in form_parts(posts[0]) if name == 'images'] == [picture('white')]
+        assert json.loads(posts[1].content) == {'hop': 1, 'key': second.id.hex, 'prompt': '[Shot 1] 镜头推近 <Picture 1> 中的摊主转身鞠躬。',
+                                                'images': [3], 'seed': 'keep'}
+        assert [len(row_jobs(snapshot, item)) for item in hops] == [1, 2, 1]
+        results = {spec.id: [result for result in snapshot.results if result.specId == spec.id] for spec in snapshot.generationSpecs}
+        assert [len(results[item.binding.objectRef.id]) for item in (final, *hops)] == [2, 1, 2, 1]
+        specs = {spec.id: spec for spec in snapshot.generationSpecs}
+        assert specs[final.binding.objectRef.id].currentResultId == next(result.id for result in results[final.binding.objectRef.id]
+                                                                         if result.jobId == second.id)
+        row = row_jobs(snapshot, hops[1])[-1]
+        assert row.status == 'succeeded' and row.externalTaskId == f'{base}.r2.h1'
+        assert specs[hops[1].binding.objectRef.id].currentResultId == next(result.id for result in results[hops[1].binding.objectRef.id]
+                                                                            if result.jobId == row.id)
+        assert service.downloads()[-2:] in ([f'{base}/hops/1/preview?r=1', f'{base}/file/final_v2.mp4'],
+                                            [f'{base}/file/final_v2.mp4', f'{base}/hops/1/preview?r=1'])
+        lead = facts(second)
+        assert (lead['revision'], lead['scope'], lead['hop'], lead['tries']) == (2, 'hop', 1, [0, 1, 0])
+        assert [(seam['hop'], seam['status']) for seam in lead['seams']] == [(1, 'match'), (2, 'review')]
+        assert lead['seams'][1]['entry'] == dict(flag='review', W=4.2, entry=3.1, stepDb=1.5, lfDb=2.0)
+        assert lead['seams'][0] == dict(hop=1, status='match', overlapOk=True, videoIdentical=True, audioXcorr=0.9951,
+                                        audioLagSamples=0, entry=None)
+        assert lead['tailLock'] == dict(hop=1, identical=True)
+        hop = facts(row)
+        assert (hop['revision'], hop['scope'], hop['hop'], hop['try']) == (2, 'hop', 1, 1)
+        assert (hop['head']['hop'], hop['head']['status'], hop['tail']['hop'], hop['tail']['status']) == (1, 'match', 2, 'review')
+        assert hop['tailLock'] == dict(hop=1, identical=True)
+        created = facts(row_jobs(snapshot, hops[0])[0])
+        assert (created['revision'], created['scope'], created['hop'], created['try']) == (1, 'create', 0, 0)
+        assert (facts(first)['scope'], facts(first)['tries']) == ('create', [0, 0, 0])
+    finally:
+        await runner.close()
+
+
+@pytest.mark.anyio
+async def test_versions_say_which_run_made_them_and_what_the_final_video_uses(long_board, clip):
+    project, runner, _, _ = long_board
+    projects, pid, session = project
+    serve(runner, Service(clip))
+    try:
+        _, final, hops = nodes(projects, pid)
+        await ran(runner, projects, pid, session, final)
+        await ran(runner, projects, pid, session, hops[1], longVideoScope='hop')
+        history = CreationHistory(projects)
+
+        def listed(item):
+            return [(row['longVideo']['revision'], row['longVideo']['scope'], row['longVideo']['hop'], row['longVideo']['inFinal'])
+                    for row in history.node_versions(pid, item.id)['versions']]
+
+        assert listed(final) == [(2, 'hop', None, True), (1, 'create', None, False)]
+        assert listed(hops[1]) == [(2, 'hop', 1, True), (1, 'create', 1, False)]
+        assert listed(hops[0]) == [(1, 'create', 0, True)]
+        assert history.node_versions(pid, hops[1].id)['versions'][0]['longVideo']['seams']['try'] == 1
+    finally:
+        await runner.close()
+
+
+@pytest.mark.anyio
+async def test_a_board_node_applies_only_the_version_its_final_video_uses(long_board, clip):
+    project, runner, _, _ = long_board
+    projects, pid, session = project
+    serve(runner, Service(clip))
+    try:
+        _, final, hops = nodes(projects, pid)
+        await ran(runner, projects, pid, session, final)
+        await ran(runner, projects, pid, session, hops[1], longVideoScope='hop')
+        snapshot = projects.snapshot(pid)
+        assets = {asset.id: asset for asset in snapshot.assets}
+        old_row = next(result for result in snapshot.results if result.jobId == row_jobs(snapshot, hops[1])[0].id)
+        old_final = next(result for result in snapshot.results if result.jobId == leads(snapshot)[0].id)
+        for receipt in (apply_version(project, hops[1], assets[old_row.asset.assetId]), select(project, hops[1], old_row),
+                        apply_version(project, final, assets[old_final.asset.assetId]), select(project, final, old_final)):
+            assert receipt.status == 'rejected' and receipt.issues[0].code == 'h3_long_video_version'
+            assert '只能采用当前成片里用到的版本' in receipt.issues[0].message
+        receipt = runner.prepare(submit(projects, pid, hops[1], longVideoScope='hop'), session=session)
+        assert receipt.status == 'accepted'
+        kept = next(result for result in snapshot.results if result.jobId == row_jobs(snapshot, hops[0])[0].id)
+        busy = select(project, hops[0], kept)
+        assert busy.status == 'rejected' and busy.issues[0].code == 'h3_long_video_version' and '正在生成' in busy.issues[0].message
+        set_prompt(project, hops[1], '[Shot 1] 镜头推近 <Picture 1> 中的摊主擦汗。')
+        for job_id in receipt.jobIds:
+            await runner.recover(str(pid), str(job_id))
+        await settled(runner)
+        snapshot = projects.snapshot(pid)
+        candidate = next(result for result in snapshot.results if result.jobId == row_jobs(snapshot, hops[1])[-1].id)
+        spec = next(spec for spec in snapshot.generationSpecs if spec.id == hops[1].binding.objectRef.id)
+        assert leads(snapshot)[-1].status == 'succeeded' and spec.currentResultId != candidate.id
+        assert select(project, hops[1], candidate).status == 'applied'
+        spec = next(spec for spec in projects.snapshot(pid).generationSpecs if spec.id == hops[1].binding.objectRef.id)
+        assert spec.currentResultId == candidate.id
+    finally:
+        await runner.close()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('refuse, fail, code, text', [
+    ((409, dict(code='latents_missing', which='tail', message='no latents')), None, 'h3_hop_edit_latents_missing_tail', '下一跳的 latent'),
+    (None, dict(code='latents_missing', which='parent', message='no latents'), 'h3_hop_edit_latents_missing_parent', '上一跳的 latent'),
+    ((409, dict(code='inconsistent', hop=3, message='hop 3 is not part of a finished chain')), None, 'h3_hop_edit_inconsistent', '第 4 行'),
+    ((404, dict(code='not_found', message='no such job')), None, 'h3_hop_edit_not_found', '没有这条任务'),
+])
+async def test_a_hop_edit_failure_names_its_cause_on_the_final_node_and_the_row(board, clip, refuse, fail, code, text):
+    (projects, pid, session), runner, _, _ = board
+    serve(runner, Service(clip, refuse=refuse, fail=fail))
+    try:
+        _, final, hops = nodes(projects, pid)
+        await ran(runner, projects, pid, session, final)
+        await ran(runner, projects, pid, session, hops[1], longVideoScope='hop')
+        snapshot = projects.snapshot(pid)
+        lead, row = leads(snapshot)[-1], row_jobs(snapshot, hops[1])[-1]
+        for job in (lead, row):
+            assert job.status == 'failed' and job.errorDetails.providerCode == code, job.errorDetails
+            assert job.errorDetails.category == 'input' and text in job.errorDetails.message
+            assert not job.resumeAllowed and '没有提交成功' not in job.errorDetails.message
+        assert (lead.externalTaskId is None) == (refuse is not None)
+    finally:
         await runner.close()

@@ -6,20 +6,25 @@ submits one job, polls it by its durable ID and downloads that final file
 from the configured service only.
 
 A board job is the lead of a board run: it creates a service job whose segments
-are the board rows, each with its own images, or re-rolls the latest one from a
-hop with the rows' current prompts and images. Each regenerated row has its own
-job, which waits for its hop in that revision and delivers the hop's clip.
+are the board rows, each with its own images, re-rolls the latest one from a
+hop with the rows' current prompts and images, or regenerates that one hop
+between the hops before and after it. Each regenerated row has its own job,
+which waits for its hop in that revision and delivers the hop's clip. Both keep
+the seams the service checked in that revision as facts of their result.
 """
 import asyncio
 import json
+import math
 import re
 import time
 from urllib.parse import quote, urlsplit
 
 import httpx
 
+from opendirector.domain.generation import GenerationError, GenerationFailure
 from opendirector.domain.h3_long_video import (H3_LONG_VIDEO_RATIOS, H3_LONG_VIDEO_RESULT_BYTES, attempt_id,
-                                               h3_long_video_capabilities, parse_storyboard, row_seconds, service_attempt)
+                                               h3_long_video_capabilities, parse_storyboard, row_seconds, run_scope,
+                                               service_attempt)
 from opendirector.domain.projects import ProjectError
 from opendirector.integrations.fasth3 import reference_tags
 from opendirector.integrations.generation_errors import checked, protocol_failure, provider_failure, transport_failure
@@ -35,6 +40,33 @@ ACTIVE = {'queued', 'running', 'splicing'}
 JOB_IMAGES = 200
 # A row job whose service job never appears gives up once its lead has stopped, or after this long.
 FOLLOW_GRACE_SECONDS = 1800
+EDIT_CODE = re.compile(r'[a-z][a-z_]{0,59}')
+LATENTS = ('tail', 'parent', 'server')
+SEAM_STATUS = {'match', 'mismatch', 'review'}
+HOP_EDIT_ZH = {
+    'h3_hop_edit_latents_missing_tail': '服务端已经没有下一跳的 latent，无法只重做这一跳。',
+    'h3_hop_edit_latents_missing_parent': '服务端已经没有上一跳的 latent，只重做这一跳和往后重做都做不了。',
+    'h3_hop_edit_latents_missing_server': '长视频服务重启过且没有开启 latent 落盘，这条长视频已经不能续写。',
+    'h3_hop_edit_regen_unsupported': '这一行暂不支持只重做这一跳（首行需要服务端支持，带参考视频的板暂不支持）。',
+    'h3_hop_edit_geometry': '这条长视频的跳长度与服务端记录不一致。',
+    'h3_hop_edit_inconsistent': '上一次往后重做没有完成，第 {hop} 行之后还是旧内容。',
+    'h3_hop_edit_neighbour_unfinished': '相邻的跳还没有生成完成。',
+    'h3_hop_edit_busy': '这条长视频正在生成。',
+    'h3_hop_edit_not_found': '长视频服务里已经没有这条任务（服务换了数据目录或任务被删除）。',
+    'other': '长视频服务没能完成这次单跳重做。',
+}
+HOP_EDIT_SUGGESTION_ZH = {
+    'h3_hop_edit_latents_missing_tail': '请改用"从这一跳往后全部重做"。',
+    'h3_hop_edit_latents_missing_parent': '请从成片节点整条重新生成。',
+    'h3_hop_edit_latents_missing_server': '请从成片节点整条重新生成。',
+    'h3_hop_edit_regen_unsupported': '请改用"从这一跳往后全部重做"。',
+    'h3_hop_edit_geometry': '请从成片节点整条重新生成。',
+    'h3_hop_edit_inconsistent': '请先在第 {hop} 行选"从这一跳往后全部重做"。',
+    'h3_hop_edit_neighbour_unfinished': '请等它完成，或从没完成的那一行往后重做。',
+    'h3_hop_edit_busy': '请等它完成后再提交。',
+    'h3_hop_edit_not_found': '请从成片节点重新生成。',
+    'other': '请查看服务日志后重试。',
+}
 
 
 def _inputs_error(message):
@@ -43,6 +75,61 @@ def _inputs_error(message):
 
 def _board_error(message, status=422):
     return ProjectError(message, status, code='h3_long_video_board')
+
+
+def hop_edit_failure(code, *, which=None, hop=None, http_status=409, stage='submit'):
+    """A hop edit the service refused or could not finish, named by its code for both languages."""
+    provider_code = f'h3_hop_edit_{code}' + (f'_{which}' if code == 'latents_missing' and which in LATENTS else '')
+    row = (hop or 0) + 1
+    return GenerationError(GenerationFailure(
+        category='provider' if code == 'server_error' else 'input', stage=stage, httpStatus=http_status,
+        providerCode=provider_code, providerStatus='failed',
+        message=HOP_EDIT_ZH.get(provider_code, HOP_EDIT_ZH['other']).format(hop=row),
+        suggestion=HOP_EDIT_SUGGESTION_ZH.get(provider_code, HOP_EDIT_SUGGESTION_ZH['other']).format(hop=row)), status=409)
+
+
+def _count(value):
+    return not isinstance(value, bool) and isinstance(value, int) and value >= 0
+
+
+def _measure(value):
+    return round(value, 4) if not isinstance(value, bool) and isinstance(value, (int, float)) and math.isfinite(value) else None
+
+
+def _seam(value):
+    entry = value.get('entry')
+    lag = value.get('audio_lag_samples')
+    return dict(hop=value['hop'], status=value['status'], overlapOk=value.get('overlap_ok') is True,
+                videoIdentical=value.get('video_identical') is True, audioXcorr=_measure(value.get('audio_xcorr')),
+                audioLagSamples=lag if isinstance(lag, int) and not isinstance(lag, bool) else None,
+                entry=dict(flag=entry['flag'], W=_measure(entry.get('W')), entry=_measure(entry.get('entry')),
+                           stepDb=_measure(entry.get('step_db')), lfDb=_measure(entry.get('lf_db')))
+                if isinstance(entry, dict) and entry.get('flag') in {'ok', 'review'} else None)
+
+
+def _seams(values):
+    """The seams a revision's splice checked, as OpenDirector keeps them."""
+    if not isinstance(values, list) or not all(isinstance(value, dict) and _count(value.get('hop'))
+                                               and value.get('status') in SEAM_STATUS for value in values):
+        return None
+    return [_seam(value) for value in values]
+
+
+def _tail_lock(value):
+    if not isinstance(value, dict) or not _count(value.get('hop')) or not isinstance(value.get('identical'), bool):
+        return None
+    return dict(hop=value['hop'], identical=value['identical'])
+
+
+def _revision_facts(job, revision):
+    """The tries, seams and tail lock the service recorded for one revision of its job."""
+    revisions = job.get('revisions')
+    record = revisions.get(str(revision)) if isinstance(revisions, dict) else None
+    if not isinstance(record, dict):
+        return {}
+    tries = record.get('tries')
+    return dict(tries=tries if isinstance(tries, list) and all(_count(value) for value in tries) else None,
+                seams=_seams(record.get('seams')), tailLock=_tail_lock(record.get('tail_lock')))
 
 
 class H3LongVideoGeneration(VolcengineGeneration):
@@ -237,8 +324,41 @@ class H3LongVideoGeneration(VolcengineGeneration):
             raise protocol_failure(stage)
         return value
 
+    async def _edit(self, client, config, path, body, stage, *, codes=None):
+        """POST a hop edit. A 404 or 409 the service explains with a code (any, or one of ``codes``) is a hop-edit failure."""
+        secrets = (config.get('apiKey', ''),)
+        async with client.stream('POST', self._base(config) + path, headers=auth_headers(config), json=body) as response:
+            status = response.status_code
+            if status in {404, 409}:
+                data = bytearray()
+                async for chunk in response.aiter_bytes():
+                    data.extend(chunk)
+                    if len(data) > 65536:
+                        raise protocol_failure(stage)
+                try:
+                    value = json.loads(data)
+                except (ValueError, UnicodeError):
+                    value = None
+                error = value.get('error') if isinstance(value, dict) else None
+                code = error.get('code') if isinstance(error, dict) else None
+                if isinstance(code, str) and EDIT_CODE.fullmatch(code) and (codes is None or code in codes):
+                    hop = error.get('hop', body['hop'])
+                    if not _count(hop):
+                        raise protocol_failure(stage)
+                    raise hop_edit_failure(code, which=error.get('which') or ('server' if code == 'latents_missing' else None),
+                                           hop=hop, http_status=status, stage=stage)
+                if codes is None:
+                    raise protocol_failure(stage)
+                raise provider_failure(value, stage=stage, headers=response.headers, http_status=status, secrets=secrets)
+            if status == 400 and codes is None:
+                raise protocol_failure(stage)
+            value = json.loads(await bounded(response, stage=stage, secrets=secrets, limit=4 * 1024 * 1024))
+        if not isinstance(value, dict):
+            raise protocol_failure(stage)
+        return value
+
     async def _reroll(self, client, config, task, board, stage):
-        """Re-roll the board's service job from a hop with the rows' current prompts and images."""
+        """Re-roll the board's service job from a hop with the rows' current prompts and images, or regenerate just that hop."""
         prepared = await asyncio.to_thread(self.prepare_inputs, task['projectId'], task, config)
         base = self._job_id(board['job'], stage)
         suffix = '/api/jobs/' + quote(base, safe='')
@@ -250,13 +370,31 @@ class H3LongVideoGeneration(VolcengineGeneration):
                     or any(isinstance(item, bool) or not isinstance(item, int) or item < 0 for item in received)):
                 raise protocol_failure(stage)
             indexes = dict(zip(prepared['imageIds'], received))
-        body = {'hop': board['fromHop'], 'key': board['key'],
-                'prompts': {str(hop): prompt for hop, prompt in prepared['prompts'].items()},
-                'images': {str(hop): [indexes[key] for key in ids] for hop, ids in prepared['images'].items()}}
-        value = await self._json(client, config, 'POST', suffix + '/reroll', stage, json=body)
-        if value.get('id') != base or value.get('from_hop') != board['fromHop']:
-            raise protocol_failure(stage)
+        hop = board['fromHop']
+        if board.get('scope') == 'hop':
+            body = {'hop': hop, 'key': board['key'], 'prompt': prepared['prompts'][hop],
+                    'images': [indexes[key] for key in prepared['images'][hop]], 'seed': board.get('seedMode', 'new')}
+            value = await self._edit(client, config, suffix + '/regen', body, stage)
+            if value.get('id') != base or value.get('from_hop') != hop or value.get('to_hop') != hop:
+                raise protocol_failure(stage)
+        else:
+            body = {'hop': hop, 'key': board['key'],
+                    'prompts': {str(row): prompt for row, prompt in prepared['prompts'].items()},
+                    'images': {str(row): [indexes[key] for key in ids] for row, ids in prepared['images'].items()}}
+            value = await self._edit(client, config, suffix + '/reroll', body, stage, codes={'not_found'})
+            if value.get('id') != base or value.get('from_hop') != hop:
+                raise protocol_failure(stage)
         return attempt_id(base, self._revision(value.get('revision'), stage, least=2))
+
+    @staticmethod
+    def _edit_failure(job, key, hop):
+        """The failure the service recorded for the hop edit a key submitted, unless it was cancelled."""
+        record = next((item for item in job.get('rerolls') or [] if isinstance(item, dict) and key and item.get('key') == key), None)
+        error = record.get('error') if record else None
+        code = error.get('code') if isinstance(error, dict) else None
+        if not isinstance(code, str) or not EDIT_CODE.fullmatch(code) or code == 'cancelled':
+            return None
+        return hop_edit_failure(code, which=error.get('which'), hop=hop, http_status=200, stage='poll')
 
     async def generate(self, config, task, submitted, *, result_ready=None):
         params = task['parameters']
@@ -298,12 +436,19 @@ class H3LongVideoGeneration(VolcengineGeneration):
                         final = f'final_v{revision}.mp4'
                         if current == revision and job.get('final') != final:
                             raise protocol_failure(stage)
+                        if board:
+                            task['providerFacts'] = {'h3LongVideo': dict(
+                                revision=revision, scope=run_scope(params), hop=board['fromHop'],
+                                **_revision_facts(job, revision))}
                         url = self._base(config) + suffix + '/file/' + final
                         if result_ready:
                             await result_ready('mp4', url)
                         stage = 'download'
                         return await self.resume_result(config, 'mp4', url)
                     if status in {'failed', 'cancelled'}:
+                        failure = self._edit_failure(job, board['key'], board['fromHop']) if board and status == 'failed' else None
+                        if failure is not None:
+                            raise failure
                         raise provider_failure({'status': status, 'id': external_id}, stage=stage, http_status=200,
                                                secrets=(config.get('apiKey', ''),), expected_task_id=external_id)
                     if status not in ACTIVE:
@@ -317,8 +462,9 @@ class H3LongVideoGeneration(VolcengineGeneration):
             raise protocol_failure(stage) from None
 
     def _lead_stopped(self, task, lead_id):
+        """The lead task when it stopped before submitting its service job, otherwise None."""
         lead = self.store.generation_task(task['projectId'], lead_id)
-        return lead['status'] in {'failed', 'cancelled', 'interrupted'} and not lead.get('externalTaskId')
+        return lead if lead['status'] in {'failed', 'cancelled', 'interrupted'} and not lead.get('externalTaskId') else None
 
     async def _follow(self, config, task, submitted):
         """Wait for one hop of the lead's revision and deliver the clip the service kept for it."""
@@ -351,7 +497,11 @@ class H3LongVideoGeneration(VolcengineGeneration):
                             revision = self._revision(found[0], stage, least=2)
                             await submitted(attempt_id(base, revision, index))
                     if job is None or revision is None:
-                        if await asyncio.to_thread(self._lead_stopped, task, hop['lead']):
+                        lead = await asyncio.to_thread(self._lead_stopped, task, hop['lead'])
+                        if lead is not None:
+                            details = lead.get('errorDetails') or {}
+                            if str(details.get('providerCode') or '').startswith('h3_hop_edit_'):
+                                raise GenerationError(GenerationFailure.model_validate(details), status=409)
                             raise _board_error('整条长视频没有提交成功，这一跳未生成；请处理成片节点的任务后重新生成。', 409)
                         if time.monotonic() - started > FOLLOW_GRACE_SECONDS:
                             raise _board_error('长时间未等到长视频任务提交，这一跳已停止等待。', 504)
@@ -364,8 +514,12 @@ class H3LongVideoGeneration(VolcengineGeneration):
                     chosen = (slots[index].get('done') or {}).get(str(revision))
                     if chosen is not None:
                         attempt = self._revision(chosen, stage, least=0)
+                        task['providerFacts'] = {'h3LongVideo': self._hop_facts(task, job, revision, index, attempt)}
                         stage = 'download'
                         return 'mp4', await self._hop_clip(client, config, suffix, index, attempt)
+                    failure = self._edit_failure(job, key, index) if current == revision and job.get('status') == 'failed' else None
+                    if failure is not None:
+                        raise failure
                     if current > revision or job.get('status') in {'failed', 'cancelled'}:
                         raise provider_failure({'status': job.get('status') if current == revision else 'failed', 'id': base},
                                                stage=stage, http_status=200, secrets=(config.get('apiKey', ''),),
@@ -377,6 +531,19 @@ class H3LongVideoGeneration(VolcengineGeneration):
             raise transport_failure(stage) from None
         except (ValueError, TypeError, KeyError, IndexError, AttributeError):
             raise protocol_failure(stage) from None
+
+    @staticmethod
+    def _hop_facts(task, job, revision, index, attempt):
+        """Which try a row's hop is in a revision, and its seams once the service spliced that revision."""
+        facts = {'revision': revision, 'scope': run_scope(task['parameters']), 'hop': index, 'try': attempt}
+        recorded = _revision_facts(job, revision)
+        if recorded:
+            seams = recorded['seams'] or ()
+            lock = recorded['tailLock']
+            facts.update(head=next((seam for seam in seams if seam['hop'] == index), None),
+                         tail=next((seam for seam in seams if seam['hop'] == index + 1), None),
+                         tailLock=lock if lock and lock['hop'] == index else None)
+        return facts
 
     async def _hop_clip(self, client, config, suffix, index, attempt):
         # The service keeps each try lossless and serves an H.264 copy for viewing.

@@ -493,3 +493,55 @@ def test_the_long_video_skill_is_bundled_and_named_by_the_h3_skill():
     assert text.startswith('---\nname: h3-long-video-storyboard\n') and '11.541666666666666' in text and '10.625' in text
     assert SKILL_COMPANIONS['h3-long-video-storyboard'] == ('h3-official-prompt-optimization',)
     assert 'h3-long-video-storyboard' in (builtin_skills() / 'h3-prompt-optimization' / 'SKILL.md').read_text(encoding='utf-8')
+
+
+async def edit(status, payload, path='/api/jobs/od_x/regen', codes=None):
+    reply = (lambda request: httpx.Response(status, json=payload)) if not isinstance(payload, bytes) else (
+        lambda request: httpx.Response(status, content=payload))
+    adapter = H3LongVideoGeneration(None, httpx.MockTransport(reply))
+    async with adapter._client(CONFIG, 5) as client:
+        return await adapter._edit(client, CONFIG, path, {'hop': 1, 'key': 'k'}, 'submit', codes=codes)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('status, error, code, category, text', [
+    (409, {'code': 'latents_missing', 'which': 'tail'}, 'h3_hop_edit_latents_missing_tail', 'input', '下一跳的 latent'),
+    (409, {'code': 'latents_missing', 'which': 'parent'}, 'h3_hop_edit_latents_missing_parent', 'input', '上一跳的 latent'),
+    (409, {'code': 'latents_missing'}, 'h3_hop_edit_latents_missing_server', 'input', '重启过'),
+    (409, {'code': 'regen_unsupported'}, 'h3_hop_edit_regen_unsupported', 'input', '暂不支持只重做这一跳'),
+    (409, {'code': 'geometry'}, 'h3_hop_edit_geometry', 'input', '跳长度'),
+    (409, {'code': 'inconsistent', 'hop': 3}, 'h3_hop_edit_inconsistent', 'input', '第 4 行之后'),
+    (409, {'code': 'neighbour_unfinished'}, 'h3_hop_edit_neighbour_unfinished', 'input', '相邻的跳'),
+    (409, {'code': 'busy'}, 'h3_hop_edit_busy', 'input', '正在生成'),
+    (404, {'code': 'not_found'}, 'h3_hop_edit_not_found', 'input', '没有这条任务'),
+    (409, {'code': 'server_error'}, 'h3_hop_edit_server_error', 'provider', '没能完成'),
+    (409, {'code': 'something_new'}, 'h3_hop_edit_something_new', 'input', '没能完成'),
+])
+async def test_a_refused_hop_edit_names_its_cause(status, error, code, category, text):
+    with pytest.raises(GenerationError) as raised:
+        await edit(status, {'error': {**error, 'message': 'refused'}})
+    details = raised.value.details
+    assert (details.providerCode, details.category, details.httpStatus, details.stage) == (code, category, status, 'submit')
+    assert text in details.message and details.providerStatus == 'failed' and raised.value.status == 409
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('status, payload', [(400, {'error': {'code': 'bad_request', 'message': 'hop out of range'}}),
+                                             (409, b'<html>busy</html>'), (409, {'error': {'message': 'no code'}}),
+                                             (409, {'error': {'code': 'inconsistent', 'hop': -1}}), (200, [1, 2])])
+async def test_a_hop_edit_the_service_cannot_explain_is_a_protocol_failure(status, payload):
+    with pytest.raises(GenerationError) as raised:
+        await edit(status, payload)
+    assert raised.value.details.category == 'submission_unknown' and raised.value.details.providerCode is None
+
+
+@pytest.mark.anyio
+async def test_a_hop_edit_reads_the_accepted_revision_and_a_reroll_maps_only_a_missing_job():
+    value = {'id': 'od_x', 'revision': 3, 'from_hop': 1, 'to_hop': 1, 'mode': 'regen', 'tail': True, 'head': True}
+    assert await edit(202, value) == value
+    with pytest.raises(GenerationError) as raised:
+        await edit(404, {'error': {'code': 'not_found', 'message': 'no such job'}}, '/api/jobs/od_x/reroll', {'not_found'})
+    assert raised.value.details.providerCode == 'h3_hop_edit_not_found' and raised.value.details.httpStatus == 404
+    with pytest.raises(GenerationError) as raised:
+        await edit(409, {'error': {'code': 'busy', 'message': 'job is running'}}, '/api/jobs/od_x/reroll', {'not_found'})
+    assert not (raised.value.details.providerCode or '').startswith('h3_hop_edit_') and raised.value.details.httpStatus == 409

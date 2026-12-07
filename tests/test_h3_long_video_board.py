@@ -16,7 +16,7 @@ from opendirector.application.creation_pipeline import PipelineExecutor
 from opendirector.application.creation_tool_assets import CreationToolAssets
 from opendirector.domain.creation.commands import parse_command
 from opendirector.domain.creation.index import object_index
-from opendirector.domain.creation.pipeline import GroupPipelineScope, SelectionPipelineScope
+from opendirector.domain.creation.pipeline import GroupPipelineScope, SelectionPipelineScope, compile_pipeline
 from opendirector.domain.h3_long_video import board_seconds, row_seconds
 from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.model_configs import ModelConfigs
@@ -564,6 +564,36 @@ async def test_a_pipeline_cannot_run_a_board_s_video_nodes(layout):
         assert status['steps'][0]['status'] in {'succeeded', 'failed'}
         assert all(step['issue'] is None or step['issue']['code'] != 'h3_long_video_pipeline' for step in status['steps'])
         assert not any({'board', 'hop'} & set(job.adapterParameters) for job in projects.snapshot(pid).jobs)
+    finally:
+        await pipelines.close()
+        await runner.close()
+
+
+@pytest.mark.anyio
+async def test_a_pipeline_compiled_before_the_board_check_cannot_run_a_board_s_video_node(board, clip, monkeypatch):
+    (projects, pid, session), runner, _, _ = board
+    service = Service(clip)
+    serve(runner, service)
+    pipelines = runner.pipelines = PipelineExecutor(projects, runner, ModelConfigs(projects.local.repository))
+    monkeypatch.setattr(PipelineExecutor, '_compile', lambda self, project_id, scope, **options: compile_pipeline(
+        self.projects.snapshot(project_id), scope, **options))
+    try:
+        _, final, hops = nodes(projects, pid)
+        await ran(runner, projects, pid, session, final)
+        jobs, calls = len(projects.snapshot(pid).jobs), len(service.calls)
+        start = parse_command(dict(type='pipeline.start', projectId=pid, commandId=uuid4(), payload=dict(
+            scope=dict(kind='selection', itemIds=[str(hops[1].id)]), cachePolicy='force_all')))
+        retry = parse_command(dict(type='pipeline.retry', projectId=pid, commandId=uuid4(),
+                                   payload=dict(executionId=start.commandId)))
+        for command in (start, retry):
+            assert (await runner.execute(command, session=session)).status == 'applied'
+            for _ in range(500):
+                status = await pipelines.status(pid, start.commandId)
+                if status['status'] in {'succeeded', 'failed'}:
+                    break
+                await asyncio.sleep(0.02)
+            assert status['status'] == 'failed' and status['steps'][0]['issue']['code'] == 'h3_long_video_pipeline'
+        assert len(projects.snapshot(pid).jobs) == jobs and len(service.calls) == calls
     finally:
         await pipelines.close()
         await runner.close()

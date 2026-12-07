@@ -22,6 +22,8 @@ from opendirector.ports.gateway import gateway
 
 
 logger = logging.getLogger(__name__)
+BOARD_PIPELINE = ('长视频分镜板的视频节点不能用流水线运行：请在该行的视频节点上选"只重做这一跳"或"从这一跳往后全部重做"，'
+                  '或生成成片节点；要批量生成分镜图，只选中图像节点再运行。')
 
 
 def _version(kind: str, obj) -> dict:
@@ -190,9 +192,7 @@ class PipelineExecutor:
         if board is None:
             return graph
         return graph.model_copy(update={'issues': (*graph.issues, PipelineStepIssue(
-            code='h3_long_video_pipeline', itemId=board,
-            message='长视频分镜板的视频节点不能用流水线运行：请在该行的视频节点上选"只重做这一跳"或"从这一跳往后全部重做"，'
-                    '或生成成片节点；要批量生成分镜图，只选中图像节点再运行。'))})
+            code='h3_long_video_pipeline', itemId=board, message=BOARD_PIPELINE))})
 
     async def plan(self, project_id: UUID, scope, *, cache_policy='reuse', force_from_item_id=None) -> dict:
         graph = await asyncio.to_thread(
@@ -492,6 +492,8 @@ class PipelineExecutor:
                     item = next((c for c in snapshot.canvasItems if c.id == item_id), None)
                     if item is None or item.binding.role != 'generation':
                         raise ProjectError('节点已变更，不再是有效的生成节点。', 409, code='pipeline_step_invalid')
+                    if board_member(snapshot, item) is not None:
+                        raise ProjectError(BOARD_PIPELINE, 409, code='h3_long_video_pipeline')
                     spec = next((s for s in snapshot.generationSpecs if s.id == item.binding.objectRef.id), None)
                     if spec is None:
                         raise ProjectError('找不到节点的生成配置。', 409, code='pipeline_step_invalid')

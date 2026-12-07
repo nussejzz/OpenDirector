@@ -143,7 +143,7 @@ def _current_item_asset_fingerprint(snapshot: ProjectSnapshot, item: CanvasItem)
         asset = assets.get(binding.materialOverride.assetId)
         return asset.fingerprint if asset else None
     if binding.role == 'material':
-        asset = assets.get(binding.asset.assetId)
+        asset = assets.get(binding.objectRef.assetId)
         return asset.fingerprint if asset else None
     if isinstance(binding, GenerationBinding):
         spec = next((candidate for candidate in snapshot.generationSpecs if candidate.id == binding.objectRef.id), None)

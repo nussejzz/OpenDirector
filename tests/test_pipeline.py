@@ -5,6 +5,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
+from opendirector.application.creation_canvas import asset_ref
 from opendirector.application.creation_generation import CreationGeneration
 from opendirector.application.creation_pipeline import PipelineExecutor
 from opendirector.domain.creation.commands import parse_command
@@ -16,7 +17,7 @@ from opendirector.domain.creation.pipeline import (
 )
 from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.model_configs import ModelConfigs
-from test_creation_canvas_service import media, project, send, ver
+from test_creation_canvas_service import media, project, send, text_material, ver
 
 
 pytestmark = [pytest.mark.cpu, pytest.mark.ready]
@@ -113,6 +114,23 @@ async def _wait_pipeline(pipelines, project_id, execution_id, *, targets=('succe
             return status
         await asyncio.sleep(0.02)
     raise AssertionError(f'Pipeline {execution_id} did not reach {targets}: {status}')
+
+
+def test_a_step_following_a_material_node_compiles_with_its_content(project):
+    store, pid, session = project
+    _, _, config = _make_runtime(project, StubProvider())
+    source, _ = text_material(project)
+    node, spec = _make_text_node(project, config, 'summarize the source')
+    _link(project, source, node, spec)
+    scope = SelectionPipelineScope(kind='selection', itemIds=[node.id])
+    graph = compile_pipeline(store.snapshot(pid), scope)
+    assert not graph.issues and [step.itemId for step in graph.steps] == [node.id]
+    assert send(store, pid, 'asset.writeText', session=session, name='Other.md', text='v2').status == 'applied'
+    changed = store.snapshot(pid).assets[-1]
+    source = next(item for item in store.snapshot(pid).canvasItems if item.id == source.id)
+    assert send(store, pid, 'canvas.materialize', session=session, versions=[ver('canvas_item', source)],
+                itemId=source.id, asset=asset_ref(changed)).status == 'applied'
+    assert compile_pipeline(store.snapshot(pid), scope).steps[0].inputFingerprint != graph.steps[0].inputFingerprint
 
 
 @pytest.mark.anyio

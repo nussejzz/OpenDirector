@@ -254,7 +254,7 @@ export function groupDescendants(
   return result;
 }
 
-/** Copies selected groups with all descendants and edges internal to the copy. */
+/** Copies selected groups with all descendants and edges internal to the copy; a long-video row copied without its board is a plain group. */
 export function copySelection(
   document: CanvasDocument,
   ids: readonly string[],
@@ -282,6 +282,7 @@ export function copySelection(
     const copy = structuredClone(node);
     if (copy.parentId && !includedIds.has(copy.parentId)) {
       delete copy.parentId;
+      if (copy.longVideo?.role === "row") delete copy.longVideo;
       copy.position = absolutePosition(node, document.nodes);
     }
     return copy;

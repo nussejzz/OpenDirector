@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { CanvasItem, Job, ProjectSnapshot, ResultVersion } from "../src/contracts/generated.ts";
 import { createDocument, createNode, type CanvasDocument, type CanvasNode } from "../src/canvas/model.ts";
+import { copySelection, pasteFragment } from "../src/canvas/operations.ts";
 import {
   boardMemberOf,
   boardRowLimit,
@@ -72,6 +73,24 @@ test("a row offers this hop only by default except on the first row and on a boa
   assert.deepEqual(hopScopes({ hop: 2, rows: 3, hasVideo: false }), { primary: "hop", hop: "enabled" });
   assert.deepEqual(hopScopes({ hop: 0, rows: 1, hasVideo: false }), { primary: "hop", hop: "enabled" });
   assert.deepEqual(hopScopes({ hop: 1, rows: 3, hasVideo: true }), { primary: "onward", hop: "disabled" });
+});
+
+test("a row copied without its board is a plain group; a copied board keeps its rows", () => {
+  const { document, group, hops } = board(3);
+  const row = pasteFragment(document, copySelection(document, [hops[1]!.row.id]), { x: 40, y: 40 }, "duplicate");
+  const copy = row.document.nodes.find((node) => row.ids.includes(node.id) && node.type === "group")!;
+  const copiedHop = row.document.nodes.find((node) => node.parentId === copy.id && node.type === "video")!;
+  assert.equal(copy.parentId, undefined);
+  assert.equal(copy.longVideo, undefined);
+  assert.equal(boardMemberOf(row.document, copiedHop.id), null);
+  assert.deepEqual(boardRowOf(row.document, hops[1]!.video.id)?.rows, 3);
+  const whole = pasteFragment(document, copySelection(document, [group.id]), { x: 40, y: 40 }, "duplicate");
+  const copied = whole.document.nodes.filter((node) => whole.ids.includes(node.id));
+  const markers = copied.flatMap((node) => node.longVideo ? [node.longVideo] : []).sort((a, b) => (a.hop ?? -1) - (b.hop ?? -1));
+  assert.deepEqual(markers, [{ role: "board" }, { role: "row", hop: 0 }, { role: "row", hop: 1 }, { role: "row", hop: 2 }]);
+  const copiedRow = copied.find((node) => node.longVideo?.role === "row" && node.longVideo.hop === 2)!;
+  const hop = copied.find((node) => node.parentId === copiedRow.id && node.type === "video")!;
+  assert.deepEqual(boardRowOf(whole.document, hop.id)?.hop, 2);
 });
 
 test("board length and row limit follow the shared hop frames", () => {

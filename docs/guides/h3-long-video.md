@@ -85,7 +85,7 @@ The request also fixes these settings: references are sliced per hop (`slice_ref
 
 ## Long-video boards
 
-To review a video hop by hop, give each shot its own storyboard images, or change one hop only, use a board instead of one JSON prompt. The `longVideo.createBoard` command, which the agent can run directly, creates a board group:
+To review a video hop by hop, give each shot its own storyboard images, or change one hop only, use a board instead of one JSON prompt. **New long-video board** in the canvas menu, or the `longVideo.createBoard` command that the agent can run directly, creates a board group. The dialog takes the title, the long-video and image models, the aspect ratio, one video prompt and an optional image prompt per row, and an optional character sheet prompt; the video and audio nodes selected on the canvas become the final node's references. It shows the total length and the row limit as rows are added.
 
 - At the top is the **final-video node**. Connect the reference video and audio to it. Generating it runs the whole video from the first hop, and the spliced video lands on it.
 - Below it, **each row is one hop**. From left to right a row holds:
@@ -100,10 +100,35 @@ The row count sets the length, and each row lasts one hop (see the table above).
 How generation works:
 
 - Generating the final node accepts a lead job and one job per row together. As soon as the service finishes a hop, its clip lands on that row's video node; you do not wait for the whole video.
-- To change hop k, edit row k's image prompt, storyboard images or video prompt, then generate row k's video node. Each hop continues from the one before it, so hop k and every later hop are regenerated and the earlier hops are kept. Every regeneration is kept as a new version of the node.
+- To change hop k, edit row k's image prompt, storyboard images or video prompt, then generate row k's video node, either for this hop only or from this hop onward (see below). Every regeneration is kept as a new version of the node.
 - After adding or removing rows, or changing the reference video, generate the whole video again from the final node. A row cannot be regenerated while the whole video is still running.
 
-A board needs these service endpoints: a client-chosen job ID, images per segment, adding images to an existing job, a hop re-roll with an idempotency key that can also change prompts and images, the try each revision kept for every hop, and a preview of each hop.
+A board needs these service endpoints: a client-chosen job ID, images per segment, adding images to an existing job, a hop re-roll with an idempotency key that can also change prompts and images, the try each revision kept for every hop, and a preview of each hop. Regenerating one hop also needs `POST /api/jobs/{id}/regen` and the seams the service checked for each revision.
+
+### Regenerating one hop
+
+A row's run button offers two scopes; the arrow next to it lists both:
+
+- **Regenerate this hop only** keeps the hops before and after it. The new hop starts from the end of the hop before it, and its last 22 frames (about a second, from the lock-in point on) are locked to the start of the hop after it. Both seams keep their overlapping frames, the other hops' clips do not change, and the final video is spliced again as a new revision.
+- **Regenerate from this hop onward** regenerates this hop and every later hop. Use it when the later hops should follow the change.
+
+| Row | Run button | This hop only |
+|---|---|---|
+| A middle row | This hop only | Locks the start and the end |
+| The last row | This hop only | Locks the start; the same as onward |
+| The first row | From this hop onward | Locks the end only. It needs a service that supports it; otherwise it fails right away |
+| A row of a board with a reference video | From this hop onward | Not available yet |
+
+- A hop edit can change the row's video prompt (action, camera and lines), the images connected to its hop node and the seed: a new one by default, or the hop's current one with **Keep the seed**. It cannot change a hop's length or add or remove rows.
+- Finish a hop's lines about a second before it ends: the locked ending, sound included, comes from the next hop. End each hop's prompt in the state the next hop starts from. When the new content differs a lot from the locked ending, about 6 frames before the lock-in point can blend into it.
+- Badges on the final node and the hop nodes describe the seams of the current final video:
+  - **Seam frames match**: the overlapping frames are identical and the sound in the overlap is aligned. A locked end matches by construction, so this does not mean the seam cannot be seen.
+  - **Check the lock-in point**: the service measured a change just before the lock-in point; watch the end of that hop.
+  - **Seam frames differ**: the overlapping frames are not identical.
+  - **Seam not checked**: the result has no seam check, for example one recovered after a restart.
+- A board node's version history names each version's revision, scope and seams and marks the version the current final video uses. Only that version can be applied: single-hop edits cannot be undone yet. Other versions can be previewed, compared and exported.
+- The service must save each hop's latents to disk. Without them a service restart ends hop-only and onward regeneration for existing boards, and the video has to be generated again from the final node. When a hop edit cannot run, the row and the final node both say why, such as missing latents, an onward run that did not finish, a busy service or a service without hop edits.
+- A board's video nodes cannot run as a pipeline. Regenerate a row from its hop node, and select only the image nodes to generate the sheet and keyframes as a pipeline.
 
 ## Execution and recovery
 
@@ -124,7 +149,9 @@ Protocol tests use mocked HTTP and real image and video bytes:
 
 ```sh
 .venv/bin/python -m pytest tests/test_h3_long_video.py tests/test_h3_long_video_board.py -q
-node --test tests/providerPresets.test.ts
+node --test tests/providerPresets.test.ts tests/longVideoBoard.test.ts
 ```
 
-These tests do not prove that a real service is available or that its output is good.
+The browser workflow `tests/browser/long_video_hop_edit.mjs` runs on `creation_server.py --http-generation-fixture` and Vite (see the [validation guide](../development/validation.md)). It creates a board from the canvas menu and drives the real adapter against a loopback stand-in for the service: one whole run, two hop-only edits of the middle row by button and by keyboard, then an onward run.
+
+These tests do not prove that a real service is available, that it keeps the seams, or how an edited hop looks.

@@ -110,10 +110,24 @@ and keyframe nodes runs them in that order. Let the user review and choose: the
 images connected to a row's hop node are the ones that hop uses (up to 9).
 Generate the final node to run every row; each hop's clip lands on its row's hop
 node as soon as the service finishes it, and the spliced video lands on the
-final node. To change hop k, edit row k's prompt card, keyframe or video prompt,
-then generate row k's hop node: hop k and every later hop are regenerated, and
-earlier hops are kept. Adding or removing rows, or the reference video, needs a
-new run from the final node.
+final node. Do not run a row group, the board or a selection holding its video
+nodes with `pipeline.start`: it is refused (`h3_long_video_pipeline`). Pipelines
+are only for the sheet and keyframe image nodes.
+
+To change hop k, edit row k's prompt card, keyframe or video prompt, then run
+`generation.submit` on row k's hop node with `longVideoScope: "hop"`. Only hop k
+is regenerated, locked to the end of hop k-1 and to the start of hop k+1, and
+the final video is spliced again. Add `longVideoSeed: "keep"` to reuse the hop's
+seed. Use `longVideoScope: "onward"` (the default) only when every later hop
+should follow the change. Hop-only works on image-only boards; on the first row
+it also needs service support and otherwise fails right away. `expectedVersions`
+must carry the spec's `generation_spec` and the hop node's `canvas_item`
+revisions; the CLI fills in only the spec, so pass
+`--expected-version canvas_item:<hop node id>:<revision>`. A hop's length is
+fixed. Its last second is the next hop's start, so its lines end about a second
+before the hop does and its prompt ends in the state the next hop opens on. A
+board node can apply only the version its final video uses. Adding or removing
+rows, or the reference video, needs a new run from the final node.
 
 ## Output format
 

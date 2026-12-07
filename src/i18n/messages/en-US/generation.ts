@@ -430,6 +430,6 @@ export const generation = {
   "generation.longVideo.hopDisabledVideo": "Boards with a reference video cannot regenerate a single hop yet.",
   "generation.longVideo.hopFirstRow": "The first row needs service support; if it is missing, the run fails right away.",
   "generation.longVideo.onwardHint": "This hop and every later hop are generated again.",
-  "generation.longVideo.fixedLength": "Hop length is fixed: {first} s for the first hop, then {step} s each",
+  "generation.longVideo.fixedLength": "Fixed hop length: {first} s, then {step} s each",
   "generation.longVideo.dialogueHint": "Finish this hop's lines about a second before it ends; the end joins the next hop.",
 } as const;

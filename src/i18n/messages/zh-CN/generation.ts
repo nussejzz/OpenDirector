@@ -376,6 +376,6 @@ export const generation = {
   "generation.longVideo.hopDisabledVideo": "带参考视频的板暂不支持只重做这一跳。",
   "generation.longVideo.hopFirstRow": "首行需要服务端支持；不支持时会立即报错。",
   "generation.longVideo.onwardHint": "这一跳和之后每一跳都会重新生成。",
-  "generation.longVideo.fixedLength": "每跳时长固定：首跳 {first} 秒，之后每跳 {step} 秒",
+  "generation.longVideo.fixedLength": "跳长固定：首跳 {first} 秒，之后每跳 {step} 秒",
   "generation.longVideo.dialogueHint": "台词要在本跳结束前约 1 秒说完，结尾会接上下一跳。",
 } as const;

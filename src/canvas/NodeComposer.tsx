@@ -1604,8 +1604,8 @@ export function NodeComposer({
         </div>
         {scopes && !running ? (
           <div className="cw-long-video-run">
-            {scopeButton}
             {runButton}
+            {scopeButton}
           </div>
         ) : (
           runButton

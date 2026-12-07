@@ -574,11 +574,17 @@ class CreationGeneration(GenerationRuntime):
 
             if inputs_ready:
                 try:
+                    job_id = uuid5(spec.id, 'precheck')
+                    seeded = None
+                    run = board_run(snapshot, spec.id)
+                    if run is not None:
+                        board, hops = self._board_seeds(snapshot, run, job_id)
+                        seeded = {'board': board} if spec.id == run.specId else {'hop': hops[spec.id]}
                     _, _, effective_spec, resolved, _, parameters, request_with_params = self._validate_spec_submission(
                         snapshot,
                         effective_spec,
                         records=records,
-                        job_id=uuid5(spec.id, 'precheck'),
+                        job_id=job_id,
                         origin_item_id=owners[0].id if owners else None,
                         prechecked_voice=None,
                         capability_identity=None,
@@ -586,6 +592,7 @@ class CreationGeneration(GenerationRuntime):
                         check_availability=True,
                         wrap_provider_validate=True,
                         resolved_inputs=(config, public, effective_spec, resolved),
+                        seeded=seeded,
                     )
                 except (ContractError, ProjectError, ValueError) as error:
                     converted = ContractError.from_error(error, spec.id).issue.model_dump(mode='json')
@@ -781,15 +788,14 @@ class CreationGeneration(GenerationRuntime):
         data['jobs'].append(job.model_dump(mode='json'))
         return job, self.task(job)
 
-    def _accept_board(self, data, before, command, run, *, agent_origin, checks):
-        """One board run: a lead job on the final node and one job per regenerated row, accepted together."""
-        lead_id = uuid5(command.commandId, 'job')
-        primary = command.payload.specId
-        final = next(spec for spec in before.generationSpecs if spec.id == run.specId)
+    def _board_seeds(self, snapshot, run, lead_id):
+        """Check a board run as a whole; return its lead's board, rows still empty, and each regenerated row's hop."""
+        specs = {spec.id: spec for spec in snapshot.generationSpecs}
+        final = specs[run.specId]
         config = self.configs.resolve(str(final.modelConfigId), 'video')
         if config.get('protocol') != 'h3_long_video':
             raise ContractError('h3_long_video_board', '长视频分镜板的成片节点须使用 H3 长视频续写模型。', run.itemId)
-        _, resolved = current_generation_inputs(before, final, self._public(config).inputRules)
+        _, resolved = current_generation_inputs(snapshot, final, self._public(config).inputRules)
         has_video = any(ref.asset.kind == 'video' and ref.transmission != 'context_only' for ref in resolved)
         limit = board_row_limit(has_video)
         if len(run.rows) > limit:
@@ -797,23 +803,31 @@ class CreationGeneration(GenerationRuntime):
         previous = None if run.fresh else run.previous.adapterParameters['board']
         if previous is not None and previous['hasVideo'] != has_video:
             raise ContractError('h3_long_video_board', '参考视频已变化，请从成片节点重新生成整条长视频。', run.itemId)
+        for row in run.rows[run.fromHop:]:
+            if specs[row.specId].modelConfigId != final.modelConfigId:
+                raise ContractError('h3_long_video_board', f'第 {row.hop + 1} 行的视频节点须使用与成片节点相同的长视频模型。', row.itemId)
         base = f'od_{lead_id.hex}' if run.fresh else service_attempt(run.previous.externalTaskId)[0]
         key = None if run.fresh else lead_id.hex
-        rows = []
+        board = dict(job=base, key=key, create=run.fresh, fromHop=run.fromHop, count=len(run.rows), hasVideo=has_video,
+                     seed=None if run.fresh else run.previous.adapterParameters['seed'], rows=[])
+        hops = {row.specId: dict(job=base, key=key, index=row.hop, lead=str(lead_id), hasVideo=has_video)
+                for row in run.rows[run.fromHop:]}
+        return board, hops
+
+    def _accept_board(self, data, before, command, run, *, agent_origin, checks):
+        """One board run: a lead job on the final node and one job per regenerated row, accepted together."""
+        lead_id = uuid5(command.commandId, 'job')
+        primary = command.payload.specId
+        board, hops = self._board_seeds(before, run, lead_id)
         for row in run.rows[run.fromHop:]:
-            spec = next(spec for spec in before.generationSpecs if spec.id == row.specId)
-            if spec.modelConfigId != final.modelConfigId:
-                raise ContractError('h3_long_video_board', f'第 {row.hop + 1} 行的视频节点须使用与成片节点相同的长视频模型。', row.itemId)
             mine = row.specId == primary
-            seeded = {'hop': dict(job=base, key=key, index=row.hop, lead=str(lead_id), hasVideo=has_video)}
             job, task = self._accept_job(data, before, command, row.specId, row.itemId, uuid5(command.commandId, f'hop-{row.hop}'),
                                          previous_job_id=command.payload.previousJobId if mine else None,
-                                         agent_origin=agent_origin, checks=checks if mine else None, seeded=seeded, primary=mine)
-            rows.append(dict(hop=row.hop, jobId=str(job.id), prompt=task['prompt'], promptContent=task['promptContent'],
-                             referenceIds=task['referenceIds']))
+                                         agent_origin=agent_origin, checks=checks if mine else None,
+                                         seeded={'hop': hops[row.specId]}, primary=mine)
+            board['rows'].append(dict(hop=row.hop, jobId=str(job.id), prompt=task['prompt'], promptContent=task['promptContent'],
+                                      referenceIds=task['referenceIds']))
         mine = run.specId == primary
-        board = dict(job=base, key=key, create=run.fresh, fromHop=run.fromHop, count=len(run.rows), hasVideo=has_video,
-                     seed=None if run.fresh else run.previous.adapterParameters['seed'], rows=rows)
         self._accept_job(data, before, command, run.specId, run.itemId, lead_id,
                          previous_job_id=(command.payload.previousJobId if mine else None) or (None if run.fresh else run.previous.id),
                          agent_origin=agent_origin, checks=checks if mine else None, seeded={'board': board}, primary=mine)

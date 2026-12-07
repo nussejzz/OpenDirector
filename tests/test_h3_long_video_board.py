@@ -338,6 +338,26 @@ def test_a_board_rejects_a_second_run_while_one_is_active(board):
     assert receipt.status == 'rejected' and '正在生成' in receipt.issues[0].message
 
 
+def test_precheck_checks_each_node_as_the_board_run_it_starts(board):
+    (projects, pid, _), runner, _, _ = board
+    snapshot, final, hops = nodes(projects, pid)
+    lead, first, second = runner.precheck(snapshot, (final.binding.objectRef.id, *(hop.binding.objectRef.id for hop in hops)))['items']
+    assert lead['ready'], lead['issues']
+    assert lead['estimatedDurationSeconds'] == pytest.approx(board_seconds(2, False))
+    assert first['ready'] and first['estimatedDurationSeconds'] == pytest.approx(row_seconds(0, False))
+    assert not second['ready'] and second['issues'][0]['code'] == 'h3_long_video_board'
+    assert '先生成整条长视频' in second['issues'][0]['message']
+
+
+def test_precheck_limits_a_board_s_rows(board, monkeypatch):
+    (projects, pid, _), runner, _, _ = board
+    monkeypatch.setattr('opendirector.application.creation_generation.board_row_limit', lambda has_video: 1)
+    snapshot, final, _ = nodes(projects, pid)
+    item, = runner.precheck(snapshot, (final.binding.objectRef.id,))['items']
+    assert not item['ready'] and item['issues'][0]['code'] == 'h3_long_video_board'
+    assert '最多 1 行' in item['issues'][0]['message']
+
+
 def test_creating_a_board_replays_and_can_be_undone(tmp_path):
     project = new_project(tmp_path)
     projects, pid, session = project

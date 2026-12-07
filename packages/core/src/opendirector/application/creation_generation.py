@@ -7,6 +7,7 @@ import asyncio
 from contextvars import ContextVar
 from datetime import datetime, timezone
 import hashlib
+import json
 import re
 import secrets
 from uuid import uuid4, uuid5
@@ -48,6 +49,7 @@ from opendirector.media.filenames import with_extension
 _INPUTS = ContextVar('creation_generation_inputs', default=None)
 # Connection facts a job freezes for a helper model; credentials stay in the model settings.
 SNAPSHOT_KEYS = ('kind', 'modelId', 'url', 'protocol', 'connectionType')
+PROVIDER_FACTS_BYTES = 16 * 1024
 
 
 def version(kind, obj):
@@ -96,6 +98,18 @@ def new_seed():
     the same take whenever the same request is generated again.
     """
     return secrets.randbelow(2**31)
+
+
+def provider_facts(value):
+    """Facts the provider observed about its result that a technical check keeps: a long-video run's seams."""
+    facts = value.get('h3LongVideo') if isinstance(value, dict) else None
+    if not isinstance(facts, dict):
+        return {}
+    try:
+        size = len(json.dumps(facts, ensure_ascii=False, allow_nan=False).encode())
+    except (TypeError, ValueError):
+        return {}
+    return {'h3LongVideo': facts} if size <= PROVIDER_FACTS_BYTES else {}
 
 
 def transmitted_assets(references):
@@ -719,7 +733,7 @@ class CreationGeneration(GenerationRuntime):
 
         def accept(before):
             data = before.model_dump(mode='json')
-            run = board_run(before, command.payload.specId, command.payload.originItemId)
+            run = board_run(before, command.payload.specId, command.payload.originItemId, command.payload.longVideoScope)
             if run is not None:
                 self._accept_board(data, before, command, run, agent_origin=agent_origin, checks=checks)
             else:
@@ -803,15 +817,15 @@ class CreationGeneration(GenerationRuntime):
         previous = None if run.fresh else run.previous.adapterParameters['board']
         if previous is not None and previous['hasVideo'] != has_video:
             raise ContractError('h3_long_video_board', '参考视频已变化，请从成片节点重新生成整条长视频。', run.itemId)
-        for row in run.rows[run.fromHop:]:
+        for row in run.regenerated:
             if specs[row.specId].modelConfigId != final.modelConfigId:
                 raise ContractError('h3_long_video_board', f'第 {row.hop + 1} 行的视频节点须使用与成片节点相同的长视频模型。', row.itemId)
         base = f'od_{lead_id.hex}' if run.fresh else service_attempt(run.previous.externalTaskId)[0]
         key = None if run.fresh else lead_id.hex
         board = dict(job=base, key=key, create=run.fresh, fromHop=run.fromHop, count=len(run.rows), hasVideo=has_video,
                      seed=None if run.fresh else run.previous.adapterParameters['seed'], rows=[])
-        hops = {row.specId: dict(job=base, key=key, index=row.hop, lead=str(lead_id), hasVideo=has_video)
-                for row in run.rows[run.fromHop:]}
+        hops = {row.specId: dict(job=base, key=key, index=row.hop, lead=str(lead_id), hasVideo=has_video, scope=run.scope)
+                for row in run.regenerated}
         return board, hops
 
     def _accept_board(self, data, before, command, run, *, agent_origin, checks):
@@ -819,7 +833,11 @@ class CreationGeneration(GenerationRuntime):
         lead_id = uuid5(command.commandId, 'job')
         primary = command.payload.specId
         board, hops = self._board_seeds(before, run, lead_id)
-        for row in run.rows[run.fromHop:]:
+        if run.scope == 'hop' and board['hasVideo']:
+            raise ContractError('h3_long_video_scope', '带参考视频的长视频板暂不支持只重做这一跳，请选"从这一跳往后全部重做"。',
+                                run.rows[run.fromHop].itemId)
+        board.update(scope=run.scope, seedMode=command.payload.longVideoSeed or 'new')
+        for row in run.regenerated:
             mine = row.specId == primary
             job, task = self._accept_job(data, before, command, row.specId, row.itemId, uuid5(command.commandId, f'hop-{row.hop}'),
                                          previous_job_id=command.payload.previousJobId if mine else None,
@@ -1025,6 +1043,7 @@ class CreationGeneration(GenerationRuntime):
                 role=record['role'], variant=record.get('variant'), track=record.get('track'),
                 asset=asset_ref(next(item for item in current.assets if item.id == asset_id))) for asset_id, record in extras)
             check = self._technical_check(media_record(asset))
+            check['facts'].update(provider_facts(task.get('providerFacts')))
             completed = Job.model_validate({**current_job.model_dump(), 'status': 'succeeded', 'phase': 'complete',
                 'recovery': 'done', 'resumeAllowed': False, 'asset': asset_ref(asset), 'adopted': adopt,
                 'technicalCheck': check, 'errorDetails': None, 'revision': current_job.revision + 1})

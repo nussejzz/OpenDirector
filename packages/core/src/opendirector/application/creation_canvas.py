@@ -10,6 +10,7 @@ from pydantic import JsonValue
 from pydantic_core import to_jsonable_python
 
 from opendirector.application.creation_assets import CreationAssets
+from opendirector.application.long_video_board import check_board_adoption
 
 from opendirector.domain.creation.assets import AssetRef
 from opendirector.domain.creation.base import CanvasItemVersion, ObjectVersion, Point
@@ -317,6 +318,9 @@ class CreationCanvas:
         data = before.model_dump(mode='json')
         operations = command.payload.operations if command.type == 'creation.batch' else [command]
         for operation in operations:
+            if operation.type == 'result.select':
+                self._check_board_selection(before, operation.payload)
+        for operation in operations:
             if operation.type != 'canvas.applyEdit':
                 self._mutate(data, operation.type, operation.payload)
         # Publish against the final document in this atomic batch.
@@ -512,6 +516,16 @@ class CreationCanvas:
         asset['provenance'] = dict(source='rendered', sourceItemId=str(payload.itemId),
                                   editorDocumentId=str(doc.id), editorRevision=doc.revision,
                                   sources=[ref.model_dump(mode='json') for ref in sources])
+
+    @staticmethod
+    def _check_board_selection(before, payload):
+        result = next((value for value in before.results if value.id == payload.resultId and value.specId == payload.specId), None)
+        if result is None:
+            return
+        job = next((value for value in before.jobs if value.id == result.jobId), None)
+        for item in before.canvasItems:
+            if item.binding.role == 'generation' and item.binding.objectRef.id == payload.specId:
+                check_board_adoption(before, item, job)
 
     def _mutate(self, data, kind, payload):
         value = payload.model_dump(mode='json', exclude_unset=True)

@@ -408,11 +408,17 @@ class GenerationSubmit(Contract):
     adoptionPolicy: Literal['if_current', 'candidate_only'] = Field(default='if_current', description='Policy for adopting the completed result.')
     batchId: UUID | None = Field(default=None, description='Generation batch ID.')
     showAdditionalResult: bool = Field(default=False, description='Whether to display an additional result item.')
+    longVideoScope: Literal['onward', 'hop'] | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Long-video board row only. hop regenerates just this hop and keeps the hops before and after it; onward (the default) regenerates this hop and every later one.')
+    longVideoSeed: Literal['new', 'keep'] | None = Field(default=None, exclude_if=lambda value: value is None,
+        description="With longVideoScope=hop: new draws a new seed (the default); keep reuses the seed of the hop's current clip.")
 
     @model_validator(mode='after')
     def presentation(self):
         if self.showAdditionalResult and (self.originItemId is None or self.adoptionPolicy != 'candidate_only'):
             raise ValueError('Additional result display requires an origin and candidate-only adoption')
+        if self.longVideoSeed is not None and self.longVideoScope != 'hop':
+            raise ValueError('longVideoSeed requires longVideoScope=hop')
         return self
 
 
@@ -639,6 +645,7 @@ IssueCode = Literal[TimelineIssueCode, 'invalid_input', 'revision_conflict', 've
                     'bigmodel_video_model', 'bigmodel_video_output', 'bigmodel_video_image',
                     'bigmodel_video_frames', 'bigmodel_video_prompt', 'bigmodel_video_cancel',
                     'h3_long_video_model', 'h3_long_video_output', 'h3_long_video_inputs', 'h3_long_video_storyboard', 'h3_long_video_board',
+                    'h3_long_video_scope', 'h3_long_video_pipeline', 'h3_long_video_version',
                     'kling_model', 'kling_mode', 'kling_image', 'kling_frames', 'kling_prompt', 'kling_aspect', 'kling_output', 'kling_cancel',
                     'higgsfield_model', 'higgsfield_key', 'higgsfield_output', 'higgsfield_parameters', 'higgsfield_mode',
                     'higgsfield_image', 'higgsfield_format', 'higgsfield_media_size', 'higgsfield_duration',

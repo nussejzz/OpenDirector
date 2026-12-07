@@ -4,7 +4,8 @@ A board group holds the final-video node and one row group per hop. A row holds
 that hop's storyboard images and its hop node, whose prompt and connected images
 describe the hop. Generating the final node runs every row as a new service job.
 Generating a row's hop node regenerates that hop and every later one on the
-board's latest service job, because each hop continues from the one before it.
+board's latest service job, because each hop continues from the one before it,
+or only that hop, locked to the hops before and after it.
 
 One accepted submission therefore creates a lead job, which drives the service
 and delivers the final video to the final node, and one job per regenerated row,
@@ -17,7 +18,7 @@ from opendirector.domain.creation.canvas import media_card_size
 from opendirector.domain.creation.commands import parse_command
 from opendirector.domain.creation.generation import Job
 from opendirector.domain.creation.validation import ContractError
-from opendirector.domain.h3_long_video import board_seconds, row_seconds
+from opendirector.domain.h3_long_video import board_seconds, row_seconds, service_attempt
 from opendirector.domain.projects import ProjectError
 
 ACTIVE = {'queued', 'running'}
@@ -38,10 +39,22 @@ class BoardRun:
     rows: tuple[BoardRow, ...]
     fromHop: int
     previous: Job | None
+    scope: str = 'onward'
 
     @property
     def fresh(self):
         return self.previous is None
+
+    @property
+    def regenerated(self):
+        return self.rows[self.fromHop:self.fromHop + 1] if self.scope == 'hop' else self.rows[self.fromHop:]
+
+
+@dataclass(frozen=True)
+class BoardMember:
+    finalId: UUID
+    finalSpecId: UUID
+    hop: int | None
 
 
 def _error(message, object_id):
@@ -79,16 +92,20 @@ def row_context(snapshot, item):
     return dict(hop=marker.hop + 1, rows=len(rows), continues=marker.hop > 0, previousPrompt=previous)
 
 
-def board_run(snapshot, spec_id, origin_id=None):
+def _leads(snapshot, final_spec):
+    return [job for job in snapshot.jobs if job.inputSnapshot.spec.id == final_spec and 'board' in job.adapterParameters]
+
+
+def board_run(snapshot, spec_id, origin_id=None, scope=None):
     """The board run a submission starts, or None when the node is not on a board."""
     items = {item.id: item for item in snapshot.canvasItems if item.visible}
     owner = items.get(origin_id) if origin_id else next(
         (item for item in items.values() if item.kind == 'video' and _spec_id(item) == spec_id), None)
-    if owner is None or owner.kind != 'video' or _spec_id(owner) != spec_id:
-        return None
-    parent = items.get(owner.parentId)
+    parent = items.get(owner.parentId) if owner is not None else None
     marker = _marker(parent)
-    if marker is None:
+    if owner is None or owner.kind != 'video' or _spec_id(owner) != spec_id or marker is None:
+        if scope is not None:
+            raise ContractError('h3_long_video_scope', '只有长视频分镜行可以选择重做范围。', origin_id or spec_id)
         return None
     board = parent if marker.role == 'board' else items.get(parent.parentId)
     if _marker(board) is None or board.longVideo.role != 'board':
@@ -113,19 +130,84 @@ def board_run(snapshot, spec_id, origin_id=None):
         from_hop = marker.hop
     else:
         raise _error('长视频分镜板里只有成片节点和每行的视频节点可以生成视频。', owner.id)
+    if owner.id == final.id and scope == 'hop':
+        raise ContractError('h3_long_video_scope', '成片节点会整条重新生成；要只改一跳，请生成那一行的视频节点。', owner.id)
     final_spec = _spec_id(final)
-    leads = [job for job in snapshot.jobs if job.inputSnapshot.spec.id == final_spec and 'board' in job.adapterParameters]
+    leads = _leads(snapshot, final_spec)
     if any(job.status in ACTIVE for job in leads):
         raise _error('这条长视频正在生成，请等它完成或先取消。', final.id)
     previous = None
     if owner.id != final.id:
         submitted = [job for job in leads if job.externalTaskId]
         previous = max(submitted, key=lambda job: job.createdAt) if submitted else None
-        if previous is None and from_hop:
+        if previous is None and (from_hop or scope == 'hop'):
             raise _error('请先生成整条长视频，再从某一跳重新生成。', owner.id)
         if previous is not None and previous.adapterParameters['board']['count'] != len(rows):
             raise _error('分镜行数量已变化，请从成片节点重新生成整条长视频。', owner.id)
-    return BoardRun(board.id, final.id, final_spec, tuple(rows), from_hop, previous)
+    return BoardRun(board.id, final.id, final_spec, tuple(rows), from_hop, previous, scope or 'onward')
+
+
+def board_member(snapshot, item):
+    """The board a final or hop video node belongs to, or None for any other node."""
+    items = {value.id: value for value in snapshot.canvasItems if value.visible}
+    if item is None or item.kind != 'video' or _spec_id(item) is None:
+        return None
+    parent = items.get(item.parentId)
+    marker = _marker(parent)
+    if marker is None:
+        return None
+    board = parent if marker.role == 'board' else items.get(parent.parentId)
+    if _marker(board) is None or board.longVideo.role != 'board':
+        return None
+    finals = [value for value in items.values() if value.parentId == board.id and value.kind == 'video' and _spec_id(value)]
+    if len(finals) != 1 or marker.role == 'board' and finals[0].id != item.id:
+        return None
+    return BoardMember(finals[0].id, _spec_id(finals[0]), marker.hop if marker.role == 'row' else None)
+
+
+def board_busy(snapshot, member):
+    return any(job.status in ACTIVE for job in _leads(snapshot, member.finalSpecId))
+
+
+def job_revision(job):
+    """The service-job revision a board job ran in."""
+    return (service_attempt(job.externalTaskId)[1] or 1) if job.externalTaskId else None
+
+
+def _long_video_facts(job):
+    facts = job.technicalCheck.facts.get('h3LongVideo') if job and job.technicalCheck else None
+    return facts if isinstance(facts, dict) else {}
+
+
+def board_version_in_final(snapshot, member, job):
+    """Whether a job's result is the version the board's current final video uses.
+
+    The current final video is the latest succeeded lead's. A row's version is in it
+    when it is the same hop try that lead's revision spliced.
+    """
+    succeeded = [lead for lead in _leads(snapshot, member.finalSpecId) if lead.status == 'succeeded' and lead.externalTaskId]
+    if job is None or not succeeded:
+        return False
+    latest = max(succeeded, key=lambda lead: lead.createdAt)
+    if member.hop is None:
+        return job.id == latest.id
+    hop = job.adapterParameters.get('hop')
+    tries = _long_video_facts(latest).get('tries')
+    chosen = _long_video_facts(job).get('try')
+    return (isinstance(hop, dict) and hop.get('index') == member.hop and hop.get('job') == latest.adapterParameters['board']['job']
+            and isinstance(tries, list) and member.hop < len(tries) and chosen is not None and chosen == tries[member.hop])
+
+
+def check_board_adoption(snapshot, item, job):
+    """Refuse adopting a board node's version other than the one its current final video uses."""
+    member = board_member(snapshot, item)
+    if member is None:
+        return
+    if board_busy(snapshot, member):
+        raise ContractError('h3_long_video_version', '长视频正在生成，请等它完成后再采用版本。', item.id)
+    if not board_version_in_final(snapshot, member, job):
+        raise ContractError('h3_long_video_version', '长视频的成片和分镜行跟随长视频任务：只能采用当前成片里用到的版本；'
+                            '其他版本可以预览、对比或导出，单跳编辑暂不能撤回。', item.id)
 
 
 PAD, GAP, HEADER = 24, 40, 56

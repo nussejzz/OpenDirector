@@ -9,12 +9,16 @@ from uuid import UUID, uuid5
 from opendirector.application.creation_canvas import (
     CreationCanvas, asset_ref, current_asset, prompt_projection, resolve_reference, resolved_inputs,
 )
+from opendirector.application.long_video_board import (
+    board_member, board_version_in_final, check_board_adoption, job_revision,
+)
 from opendirector.domain.creation.generation import FollowingReference, validate_generation
 from opendirector.domain.creation.canvas import VideoCanvasItem, media_card_size
 from opendirector.domain.creation.commands import EditorWrite
 from opendirector.domain.creation.models import ModelConfigPublic
 from opendirector.domain.creation.index import object_index
 from opendirector.domain.creation.validation import ContractError
+from opendirector.domain.h3_long_video import run_scope
 from opendirector.domain.input_rules import input_rules
 from opendirector.domain.projects import ProjectError
 from opendirector.ports.gateway import gateway
@@ -117,9 +121,20 @@ def current_references_differ(snapshot, frozen):
     return False
 
 
+def long_video_version(snapshot, member, job):
+    """Which board run produced a version, its seams and whether the current final video uses it."""
+    if job is None or not ({'board', 'hop'} & set(job.adapterParameters)):
+        return None
+    params = job.adapterParameters
+    seams = job.technicalCheck.facts.get('h3LongVideo') if job.technicalCheck else None
+    return dict(revision=job_revision(job), scope=run_scope(params), hop=params['hop']['index'] if 'hop' in params else None,
+                seams=seams, inFinal=member is not None and board_version_in_final(snapshot, member, job))
+
+
 def node_versions(projects, project_id, item_id, *, assets):
     snapshot, facts, path = projects.snapshot_with_history_facts(project_id)
     item = media_item(snapshot, item_id)
+    member = board_member(snapshot, item)
     family = version_family(item, snapshot, indexed_bindings(facts))
     read_media = assets.snapshot_media_reader(snapshot, resolved_path=path) if item.kind != 'video' else None
     models = {}
@@ -153,7 +168,8 @@ def node_versions(projects, project_id, item_id, *, assets):
             jobId=job.id if job else None, createdAt=job.createdAt if job else None, inputSnapshot=job.inputSnapshot if job else None,
             targetLanguage=getattr(job.inputSnapshot.spec.parameters, 'targetLanguage', None) if job else None,
             modelAvailable=models[key] if job else None,
-            currentReferencesDiffer=bool(job and not evidence['retained'] and current_references_differ(snapshot, job.inputSnapshot)))
+            currentReferencesDiffer=bool(job and not evidence['retained'] and current_references_differ(snapshot, job.inputSnapshot)),
+            longVideo=long_video_version(snapshot, member, job))
         if parent is not None and parent.role != 'primary' and asset.kind != item.kind:
             row['inputSnapshot'] = None
             artifacts.append(row)
@@ -195,6 +211,7 @@ def apply_node_version(history, before, command, records):
     data = before.model_dump(mode='json')
     target = CreationCanvas._editable(data, item.id)
     current_spec_id = item.binding.objectRef.id if item.binding.role == 'generation' else item.binding.draftSpec.id if item.binding.role == 'empty' and item.binding.draftSpec else None
+    check_board_adoption(before, item, evidence.get('job'))
     if blocking_version_jobs(before, item):
         raise ContractError('revision_conflict', '节点有未结束或待确认任务，请先处理任务。', item.id)
     job = evidence.get('job')

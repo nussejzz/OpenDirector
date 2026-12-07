@@ -1,4 +1,5 @@
 """Long-video boards: one row per hop, a lead job per run and one job per regenerated row; HTTP is mocked."""
+import asyncio
 from io import BytesIO
 import json
 import re
@@ -10,13 +11,16 @@ import pytest
 
 from opendirector.application.creation_canvas import asset_ref
 from opendirector.application.creation_generation import CreationGeneration
+from opendirector.application.creation_pipeline import PipelineExecutor
 from opendirector.application.creation_tool_assets import CreationToolAssets
 from opendirector.domain.creation.commands import parse_command
+from opendirector.domain.creation.pipeline import GroupPipelineScope, SelectionPipelineScope
 from opendirector.domain.h3_long_video import board_seconds, row_seconds
+from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.model_configs import ModelConfigs
 from opendirector.integrations.providers import GenerationProviders
 from generation_helpers import new_project, settled
-from test_creation_canvas_service import send, ver
+from test_creation_canvas_service import media, send, ver
 from test_h3_long_video import clip, form_parts, saved  # noqa: F401  (clip is a fixture)
 
 
@@ -108,6 +112,7 @@ def picture(color):
 
 ROWS = [dict(imagePrompt='夜市面摊全景', videoPrompt='[Shot 1] <Picture 1> 里的面摊开张，摊主揭开锅盖。'),
         dict(imagePrompt='摊主特写', videoPrompt='[Shot 1] 镜头推近 <Picture 1> 中的摊主捞面。')]
+ROWS3 = [*ROWS, dict(imagePrompt='收摊', videoPrompt='[Shot 1] <Picture 1> 里的摊主收起灯笼。')]
 
 
 def create(project, configs, rows, **extra):
@@ -121,12 +126,12 @@ def create(project, configs, rows, **extra):
 
 
 def place(project, row_id, value, title):
-    """Put an imported picture into a row as a material node."""
+    """Put an imported picture or clip on the canvas as a material node."""
     projects, pid, session = project
     asset = next(asset for asset in projects.snapshot(pid).assets if str(asset.id) == value['id'])
     item_id = uuid4()
     assert send(projects, pid, 'canvas.show', session=session, item=dict(
-        id=item_id, projectId=pid, kind='image', title=title, parentId=row_id,
+        id=item_id, projectId=pid, kind=asset.kind, title=title, parentId=row_id,
         binding=dict(role='material', objectRef=asset_ref(asset).model_dump(mode='json')))).status == 'applied'
     return item_id
 
@@ -150,38 +155,59 @@ def layout(tmp_path):
     return project, create(project, configs, ROWS, characterPrompt='柴犬厨师和女生的角色设定图')
 
 
-@pytest.fixture
-def board(tmp_path):
+def built(tmp_path, rows):
     """A board whose rows have no storyboard prompts; each row's own picture is connected to its hop node."""
     project = new_project(tmp_path)
     projects, pid, session = project
     configs = ModelConfigs(projects.local.repository)
-    video = create(project, configs, [dict(videoPrompt=row['videoPrompt']) for row in ROWS])
+    video = create(project, configs, [dict(videoPrompt=row['videoPrompt']) for row in rows])
     tools = CreationToolAssets(projects)
     pictures = [tools.import_file(str(pid), str(uuid4()), f'shot{n}.png', picture(color), session)
-                for n, color in enumerate(('red', 'blue', 'green'))]
+                for n, color in enumerate(('red', 'blue', 'green', 'white'))]
     _, _, hops = nodes(projects, pid)
     for hop, value in zip(hops, pictures):
         connect(project, hop, place(project, hop.parentId, value, '分镜图'))
     return project, CreationGeneration(projects, configs), video, pictures
 
 
+@pytest.fixture
+def board(tmp_path):
+    return built(tmp_path, ROWS)
+
+
+@pytest.fixture
+def long_board(tmp_path):
+    return built(tmp_path, ROWS3)
+
+
 def nodes(projects, pid):
     snapshot = projects.snapshot(pid)
     groups = {item.id: item for item in snapshot.canvasItems if item.kind == 'group'}
-    final = next(item for item in snapshot.canvasItems if item.kind == 'video' and groups[item.parentId].longVideo.role == 'board')
-    hops = sorted((item for item in snapshot.canvasItems if item.kind == 'video' and groups[item.parentId].longVideo.role == 'row'),
+    videos = [item for item in snapshot.canvasItems if item.kind == 'video' and item.parentId in groups]
+    final = next(item for item in videos if groups[item.parentId].longVideo.role == 'board')
+    hops = sorted((item for item in videos if groups[item.parentId].longVideo.role == 'row'),
                   key=lambda item: groups[item.parentId].longVideo.hop)
     return snapshot, final, hops
 
 
-def submit(projects, pid, item):
+def submit(projects, pid, item, **options):
     snapshot = projects.snapshot(pid)
     item = next(value for value in snapshot.canvasItems if value.id == item.id)
     spec = next(spec for spec in snapshot.generationSpecs if spec.id == item.binding.objectRef.id)
     return parse_command(dict(commandId=uuid4(), projectId=pid, type='generation.submit',
                               expectedVersions=[ver('generation_spec', spec), ver('canvas_item', item)],
-                              payload=dict(specId=spec.id, expectedSpecRevision=spec.revision, originItemId=item.id)))
+                              payload=dict(specId=spec.id, expectedSpecRevision=spec.revision, originItemId=item.id, **options)))
+
+
+def serve(runner, service):
+    runner.provider = GenerationProviders(runner.store, httpx.MockTransport(service.handle), 0, ())
+
+
+async def ran(runner, projects, pid, session, item, **options):
+    receipt = await runner.execute(submit(projects, pid, item, **options), session=session)
+    assert receipt.status == 'accepted', receipt
+    await settled(runner)
+    return receipt
 
 
 def test_a_board_lays_out_one_row_per_hop(layout):
@@ -386,3 +412,119 @@ def test_prompt_optimization_sees_where_a_hop_sits_on_its_board(layout):
     first, second = (row_context(snapshot, hop) for hop in hops)
     assert first == dict(hop=1, rows=2, continues=False, previousPrompt=None)
     assert second == dict(hop=2, rows=2, continues=True, previousPrompt=ROWS[0]['videoPrompt'])
+
+
+@pytest.mark.anyio
+async def test_this_hop_only_accepts_the_lead_and_that_row_s_job(long_board, clip):
+    (projects, pid, session), runner, _, _ = long_board
+    serve(runner, Service(clip))
+    try:
+        _, final, hops = nodes(projects, pid)
+        await ran(runner, projects, pid, session, final)
+        receipt = runner.prepare(submit(projects, pid, hops[1], longVideoScope='hop', longVideoSeed='keep'), session=session)
+        assert receipt.status == 'accepted', receipt
+        jobs = {job.id: job for job in projects.snapshot(pid).jobs}
+        accepted = [jobs[job_id] for job_id in receipt.jobIds]
+        lead, = (job for job in accepted if 'board' in job.adapterParameters)
+        row, = (job for job in accepted if 'hop' in job.adapterParameters)
+        assert len(accepted) == 2 and row.originItemId == hops[1].id
+        board = lead.adapterParameters['board']
+        assert (board['scope'], board['seedMode'], board['fromHop'], board['create']) == ('hop', 'keep', 1, False)
+        assert [item['hop'] for item in board['rows']] == [1] and row.adapterParameters['hop']['scope'] == 'hop'
+    finally:
+        await runner.close()
+
+
+@pytest.mark.anyio
+async def test_onward_stays_the_default_scope(long_board, clip):
+    (projects, pid, session), runner, _, _ = long_board
+    serve(runner, Service(clip))
+    try:
+        _, final, hops = nodes(projects, pid)
+        await ran(runner, projects, pid, session, final)
+        receipt = runner.prepare(submit(projects, pid, hops[1]), session=session)
+        jobs = {job.id: job for job in projects.snapshot(pid).jobs}
+        lead, = (jobs[job_id] for job_id in receipt.jobIds if 'board' in jobs[job_id].adapterParameters)
+        assert len(receipt.jobIds) == 3 and lead.adapterParameters['board']['scope'] == 'onward'
+        assert {jobs[job_id].adapterParameters['hop']['index'] for job_id in receipt.jobIds if job_id != lead.id} == {1, 2}
+    finally:
+        await runner.close()
+
+
+def test_a_scope_belongs_to_a_board_row(board):
+    (projects, pid, session), runner, _, _ = board
+    _, final, hops = nodes(projects, pid)
+    receipt = runner.prepare(submit(projects, pid, final, longVideoScope='hop'), session=session)
+    assert receipt.status == 'rejected' and receipt.issues[0].code == 'h3_long_video_scope'
+    assert '成片节点会整条重新生成' in receipt.issues[0].message
+    plain, _ = media((projects, pid, session), 'video', purpose='generation')
+    receipt = runner.prepare(submit(projects, pid, plain, longVideoScope='onward'), session=session)
+    assert receipt.status == 'rejected' and receipt.issues[0].code == 'h3_long_video_scope'
+    receipt = runner.prepare(submit(projects, pid, hops[1], longVideoScope='hop'), session=session)
+    assert receipt.status == 'rejected' and '先生成整条长视频' in receipt.issues[0].message
+    with pytest.raises(ValueError):
+        submit(projects, pid, hops[1], longVideoSeed='keep')
+    with pytest.raises(ValueError):
+        submit(projects, pid, hops[1], longVideoScope='onward', longVideoSeed='new')
+    assert not projects.snapshot(pid).jobs
+
+
+@pytest.mark.anyio
+async def test_a_board_with_a_reference_video_regenerates_only_onward(tmp_path, clip):
+    project = new_project(tmp_path)
+    projects, pid, session = project
+    configs = ModelConfigs(projects.local.repository)
+    dance = CreationToolAssets(projects).import_file(str(pid), str(uuid4()), 'dance.mp4', clip, session)
+    create(project, configs, [dict(videoPrompt=row['videoPrompt']) for row in ROWS],
+           referenceItemIds=[str(place(project, None, dance, '参考视频'))])
+    runner = CreationGeneration(projects, configs)
+    serve(runner, Service(clip))
+    try:
+        _, final, hops = nodes(projects, pid)
+        await ran(runner, projects, pid, session, final)
+        before = projects.snapshot(pid).jobs
+        receipt = runner.prepare(submit(projects, pid, hops[1], longVideoScope='hop'), session=session)
+        assert receipt.status == 'rejected' and receipt.issues[0].code == 'h3_long_video_scope'
+        assert receipt.issues[0].objectId == hops[1].id and '带参考视频' in receipt.issues[0].message
+        assert projects.snapshot(pid).jobs == before
+        assert runner.prepare(submit(projects, pid, hops[1], longVideoScope='onward'), session=session).status == 'accepted'
+    finally:
+        await runner.close()
+
+
+@pytest.mark.anyio
+async def test_a_pipeline_cannot_run_a_board_s_video_nodes(layout):
+    (projects, pid, session), _ = layout
+    configs = ModelConfigs(projects.local.repository)
+    runner = CreationGeneration(projects, configs)
+    runner.provider = GenerationProviders(runner.store, httpx.MockTransport(lambda request: httpx.Response(500, json={})), 0, ())
+    pipelines = runner.pipelines = PipelineExecutor(projects, runner, configs)
+    try:
+        snapshot, final, hops = nodes(projects, pid)
+        row = hops[1].parentId
+        plan = await pipelines.plan(pid, GroupPipelineScope(kind='group', groupId=row))
+        assert [(issue['code'], issue['itemId']) for issue in plan['issues']] == [('h3_long_video_pipeline', str(hops[1].id))]
+        for scope in (dict(kind='group', groupId=str(row)), dict(kind='group', groupId=str(final.parentId)),
+                      dict(kind='selection', itemIds=[str(final.id)])):
+            with pytest.raises(ProjectError) as error:
+                await runner.execute(parse_command(dict(type='pipeline.start', projectId=pid, commandId=uuid4(),
+                                                        payload=dict(scope=scope))), session=session)
+            assert error.value.code == 'h3_long_video_pipeline' and error.value.status == 409
+        assert not projects.snapshot(pid).jobs
+        images = [str(item.id) for item in snapshot.canvasItems if item.kind == 'image' and item.binding.role == 'generation']
+        plan = await pipelines.plan(pid, SelectionPipelineScope(kind='selection', itemIds=images))
+        assert len(images) == 3 and not plan['issues'] and {step['itemId'] for step in plan['steps']} == set(images)
+        receipt = await runner.execute(parse_command(dict(type='pipeline.start', projectId=pid, commandId=uuid4(),
+                                                          payload=dict(scope=dict(kind='selection', itemIds=images)))), session=session)
+        assert receipt.status == 'applied' and receipt.pipelineExecutionId
+        for _ in range(500):
+            status = await pipelines.status(pid, receipt.pipelineExecutionId)
+            if status['status'] in {'succeeded', 'failed'}:
+                break
+            await asyncio.sleep(0.02)
+        assert status['steps'][0]['status'] in {'succeeded', 'failed'}
+        assert all(step['issue'] is None or step['issue']['code'] != 'h3_long_video_pipeline' for step in status['steps'])
+        assert not any({'board', 'hop'} & set(job.adapterParameters) for job in projects.snapshot(pid).jobs)
+    finally:
+        await pipelines.close()
+        await runner.close()

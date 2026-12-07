@@ -4783,6 +4783,9 @@
               "h3_long_video_inputs",
               "h3_long_video_storyboard",
               "h3_long_video_board",
+              "h3_long_video_scope",
+              "h3_long_video_pipeline",
+              "h3_long_video_version",
               "kling_model",
               "kling_mode",
               "kling_image",
@@ -7062,6 +7065,40 @@
             "description": "Whether to display an additional result item.",
             "title": "Showadditionalresult",
             "type": "boolean"
+          },
+          "longVideoScope": {
+            "anyOf": [
+              {
+                "enum": [
+                  "onward",
+                  "hop"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Long-video board row only. hop regenerates just this hop and keeps the hops before and after it; onward (the default) regenerates this hop and every later one.",
+            "title": "Longvideoscope"
+          },
+          "longVideoSeed": {
+            "anyOf": [
+              {
+                "enum": [
+                  "new",
+                  "keep"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "With longVideoScope=hop: new draws a new seed (the default); keep reuses the seed of the hop's current clip.",
+            "title": "Longvideoseed"
           }
         },
         "required": [
@@ -25750,6 +25787,9 @@
               "h3_long_video_inputs",
               "h3_long_video_storyboard",
               "h3_long_video_board",
+              "h3_long_video_scope",
+              "h3_long_video_pipeline",
+              "h3_long_video_version",
               "kling_model",
               "kling_mode",
               "kling_image",
@@ -28094,6 +28134,40 @@
             "description": "Whether to display an additional result item.",
             "title": "Showadditionalresult",
             "type": "boolean"
+          },
+          "longVideoScope": {
+            "anyOf": [
+              {
+                "enum": [
+                  "onward",
+                  "hop"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Long-video board row only. hop regenerates just this hop and keeps the hops before and after it; onward (the default) regenerates this hop and every later one.",
+            "title": "Longvideoscope"
+          },
+          "longVideoSeed": {
+            "anyOf": [
+              {
+                "enum": [
+                  "new",
+                  "keep"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "With longVideoScope=hop: new draws a new seed (the default); keep reuses the seed of the hop's current clip.",
+            "title": "Longvideoseed"
           }
         },
         "required": [

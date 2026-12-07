@@ -7,11 +7,13 @@ from uuid import UUID, uuid5
 
 from filelock import FileLock, Timeout
 
+from opendirector.application.long_video_board import board_member
 from opendirector.domain.creation.commands import parse_command
 from opendirector.domain.creation.pipeline import (
     ACTIVE_EXECUTION_STATUSES,
     TERMINAL_EXECUTION_STATUSES,
     CompiledPipelineGraph,
+    PipelineStepIssue,
     can_transition_execution,
     compile_pipeline,
 )
@@ -177,12 +179,20 @@ class PipelineExecutor:
 
     def _compile(self, project_id: UUID, scope, *, cache_policy='reuse', force_from_item_id=None) -> CompiledPipelineGraph:
         snapshot = self.projects.snapshot(project_id)
-        return compile_pipeline(
+        graph = compile_pipeline(
             snapshot,
             scope,
             cache_policy=cache_policy,
             force_from_item_id=force_from_item_id,
         )
+        items = {item.id: item for item in snapshot.canvasItems}
+        board = next((step.itemId for step in graph.steps if board_member(snapshot, items.get(step.itemId))), None)
+        if board is None:
+            return graph
+        return graph.model_copy(update={'issues': (*graph.issues, PipelineStepIssue(
+            code='h3_long_video_pipeline', itemId=board,
+            message='长视频分镜板的视频节点不能用流水线运行：请在该行的视频节点上选"只重做这一跳"或"从这一跳往后全部重做"，'
+                    '或生成成片节点；要批量生成分镜图，只选中图像节点再运行。'))})
 
     async def plan(self, project_id: UUID, scope, *, cache_policy='reuse', force_from_item_id=None) -> dict:
         graph = await asyncio.to_thread(

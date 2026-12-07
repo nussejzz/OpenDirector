@@ -236,6 +236,13 @@ def attempt_id(job, revision, hop=None):
     return value if hop is None else f'{value}.h{hop}'
 
 
+def run_scope(parameters):
+    """What the board run of a lead or row job regenerated: 'create', 'hop' or 'onward'."""
+    if 'board' in parameters:
+        return 'create' if parameters['board']['create'] else parameters['board'].get('scope', 'onward')
+    return 'create' if not parameters['hop'].get('key') else parameters['hop'].get('scope', 'onward')
+
+
 def board_parameters(config, intent, seeded, seed):
     """A board run's request: the lead's whole length and seed, or one row's hop length."""
     caps = config.get('videoCapabilities') or h3_long_video_capabilities(config['modelId'])

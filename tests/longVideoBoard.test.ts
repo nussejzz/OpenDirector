@@ -68,6 +68,34 @@ test("a hop node knows its row, the board's final node and whether the board has
   assert.equal(boardMemberOf(document, loose.id), null);
 });
 
+test("a final node's video references count pinned clips and subjects as the board run does", () => {
+  const { document, final, hops } = board(2);
+  const specId = crypto.randomUUID(), clipId = crypto.randomUUID(), subjectId = crypto.randomUUID(), sheetId = crypto.randomUUID();
+  const asset = (kind: string) => ({ assetId: crypto.randomUUID(), revision: 1, fingerprint: "f", kind });
+  const reference = (extra: object) => ({ id: crypto.randomUUID(), targetSpecId: specId, active: true, ...extra });
+  const snapshot = (references: object[]) => ({
+    canvasItems: [
+      { id: final.id, kind: "video", binding: { role: "generation", objectRef: { id: specId } } },
+      { id: clipId, kind: "video", binding: { role: "material", objectRef: asset("video") } },
+      { id: subjectId, kind: "subject", binding: { role: "editor", objectRef: { id: sheetId } } },
+    ],
+    editorDocuments: [{ id: sheetId, kind: "subject", data: { main: asset("image"), auxiliaries: [asset("video")], voice: null } }],
+    references,
+  }) as unknown as ProjectSnapshot;
+  const hasVideo = (references: object[]) => boardRowOf(document, hops[1]!.video.id, snapshot(references))?.hasVideo;
+  assert.equal(hasVideo([]), false);
+  assert.equal(hasVideo([reference({ binding: "pinned", source: asset("video") })]), true);
+  assert.equal(hasVideo([reference({ binding: "pinned", source: asset("video"), active: false })]), false);
+  assert.equal(hasVideo([reference({ binding: "pinned", source: asset("video"), targetSpecId: crypto.randomUUID() })]), false);
+  assert.equal(hasVideo([reference({ binding: "pinned", source: asset("audio") })]), false);
+  assert.equal(hasVideo([reference({ binding: "follow_current", source: { objectType: "canvas_item", id: clipId } })]), true);
+  assert.equal(hasVideo([reference({ binding: "follow_current", source: { objectType: "canvas_item", id: subjectId } })]), true);
+  const clip = createNode("video", { x: 0, y: 0 }, { src: "/clip.mp4" });
+  document.nodes.push(clip);
+  document.edges = [{ id: "clip", source: clip.id, target: final.id }];
+  assert.equal(boardRowOf(document, hops[1]!.video.id, { canvasItems: [], editorDocuments: [], references: [] } as unknown as ProjectSnapshot)?.hasVideo, true);
+});
+
 test("a row offers this hop only by default except on the first row and on a board with a reference video", () => {
   assert.deepEqual(hopScopes({ hop: 0, rows: 3, hasVideo: false }), { primary: "onward", hop: "first" });
   assert.deepEqual(hopScopes({ hop: 1, rows: 3, hasVideo: false }), { primary: "hop", hop: "enabled" });

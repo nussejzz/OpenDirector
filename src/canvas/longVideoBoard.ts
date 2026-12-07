@@ -77,11 +77,30 @@ export function containsBoardVideo(document: CanvasDocument, groupId: string) {
   return document.nodes.some((node) => generationVideo(node) && inside(node) && boardMemberOf(document, node.id));
 }
 
+/** Whether a generation item's active references include a video, counted as the board run counts them. */
+export function referencesVideo(snapshot: ProjectSnapshot, itemId: string): boolean | undefined {
+  const items = new Map(snapshot.canvasItems.map((item) => [item.id, item]));
+  const binding = items.get(itemId)?.binding;
+  const specId = binding?.role === "generation" ? binding.objectRef.id : binding?.role === "empty" ? binding.draftSpec?.id : undefined;
+  if (!specId) return undefined;
+  return snapshot.references.some((ref) => {
+    if (!ref.active || ref.targetSpecId !== specId) return false;
+    if (ref.binding === "pinned") return ref.source.kind === "video";
+    const source = items.get(ref.source.id);
+    if (source?.kind !== "subject") return source?.kind === "video";
+    const subject = snapshot.editorDocuments.find((value) => source.binding.role === "editor" &&
+      value.id === source.binding.objectRef.id);
+    return subject?.kind === "subject" &&
+      [subject.data.main, ...subject.data.auxiliaries, subject.data.voice].some((asset) => asset?.kind === "video");
+  });
+}
+
 /** The row a hop video node regenerates, or null when the node is not a board row's hop. */
-export function boardRowOf(document: CanvasDocument, nodeId: string): LongVideoRow | null {
+export function boardRowOf(document: CanvasDocument, nodeId: string, snapshot?: ProjectSnapshot): LongVideoRow | null {
   const member = boardMemberOf(document, nodeId);
   if (!member || member.hop === null) return null;
-  const hasVideo = incomingReferenceNodes(document, member.finalId, true).some((node) => node.type === "video");
+  const hasVideo = (snapshot ? referencesVideo(snapshot, member.finalId) : undefined) ??
+    incomingReferenceNodes(document, member.finalId, true).some((node) => node.type === "video");
   return { hop: member.hop, rows: member.rows, boardId: member.boardId, finalId: member.finalId, hasVideo };
 }
 

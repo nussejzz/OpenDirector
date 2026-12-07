@@ -2124,7 +2124,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
                   })
                 }
                 onRun={(options) => prepareGeneration(composerNode.id, options)}
-                longVideoRow={boardRowOf(doc, composerNode.id)}
+                longVideoRow={boardRowOf(doc, composerNode.id, creationClient(doc.id).snapshot)}
                 onCancel={() => {
                   cancelServiceRuns(composerNode.id);
                 }}

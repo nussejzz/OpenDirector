@@ -25,6 +25,8 @@ export type WorkspaceMenu = {
   x: number;
   y: number;
   world: Point;
+  /** The selection a double-click's first click cleared before it opened this menu. */
+  selection?: string[];
   nodeId?: string;
   parentId?: string;
   connected?: {

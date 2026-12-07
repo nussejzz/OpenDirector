@@ -402,6 +402,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
   const [exampleLoading, setExampleLoading] = useState(false);
   const [linkImportPoint, setLinkImportPoint] = useState<{ x: number; y: number } | null>(null);
   const [boardDraft, setBoardDraft] = useState<{ position: { x: number; y: number }; references: CanvasNode[] } | null>(null);
+  const firstClickSelection = useRef<string[]>([]);
   const exampleCatalog = useRef<Promise<ExampleEntry[]> | null>(null);
   const optimizedPrompts = useRef(new Map<string, string>());
   const loadExamples = () =>
@@ -697,6 +698,8 @@ export function WorkspaceView({ rt, editingState, editSession }: {
           setInteracting(true);
       }}
       onClickCapture={(event) => {
+        const clearedSelection = firstClickSelection.current;
+        if (event.detail === 1) firstClickSelection.current = selectionAtPointerDown.current;
         if (pointerGesture.current.blocksClick(event.detail)) {
           event.preventDefault();
           // Let the pane consume the click ending a marquee. Otherwise its
@@ -719,6 +722,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
               x: event.clientX,
               y: event.clientY,
             }),
+            selection: clearedSelection,
           });
         }
       }}
@@ -2206,7 +2210,8 @@ export function WorkspaceView({ rt, editingState, editSession }: {
           onImportUrl={readOnly ? undefined : () => setLinkImportPoint(menu.world)}
           onLongVideoBoard={readOnly ? undefined : () => setBoardDraft({
             position: menu.world,
-            references: doc.nodes.filter((node) => selected.includes(node.id) && (node.type === "video" || node.type === "audio")),
+            references: doc.nodes.filter((node) => (menu.selection ?? selected).includes(node.id) &&
+              (node.type === "video" || node.type === "audio")),
           })}
           onPaste={() => void paste(menu.world)}
           onUndo={() => replayHistory()}

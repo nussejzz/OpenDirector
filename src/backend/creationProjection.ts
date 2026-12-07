@@ -37,6 +37,7 @@ import { generationContentPatch } from "../canvas/generationReferenceContent.ts"
 import { audioTaskParameters } from "../canvas/audioTask.ts";
 import { assemblyResource, staleAssembly } from "../canvas/editorAssembly.ts";
 import { RULE_FACTS } from "../contracts/ruleFacts.generated.ts";
+import { longVideoMarker } from "../canvas/longVideoBoard.ts";
 import { canvasReferenceFrameTime, canvasReferenceRole, MUSIC_SECONDS } from "./rules.ts";
 import {
   assetReference,
@@ -701,6 +702,7 @@ export class CreationProjection {
           locked: item.locked,
           ...(item.color ? { color: item.color } : {}),
           ...(item.kind === "group" && item.autoLayout ? { autoLayout: item.autoLayout } : {}),
+          ...(item.kind === "group" && item.longVideo ? { longVideo: longVideoMarker(item.longVideo) } : {}),
           zIndex: item.zIndex,
           parentId: item.parentId ?? undefined,
         };
@@ -1818,6 +1820,7 @@ export class CreationProjection {
               locked: node.locked ?? false,
               ...(node.color ? { color: node.color } : {}),
               ...(node.type === "group" && node.autoLayout ? { autoLayout: node.autoLayout } : {}),
+              ...(node.type === "group" && node.longVideo ? { longVideo: node.longVideo } : {}),
               parentId: node.parentId ?? null,
               binding,
             } as CanvasItem,

@@ -251,3 +251,32 @@ test("MiniMax missing voices use the shared localized message", () => {
     assert.doesNotMatch(generationFailureMessage(value), /MOSS/);
   } finally { setActiveLocale("zh-CN"); }
 });
+
+test("every hop-edit code a long-video service reports has its own text in both languages", () => {
+  const codes = {
+    h3_hop_edit_latents_missing_tail: [/next hop's latents/, /下一跳的 latent/],
+    h3_hop_edit_latents_missing_parent: [/previous hop's latents/, /上一跳的 latent/],
+    h3_hop_edit_latents_missing_server: [/restarted without saved latents/, /没有开启 latent 落盘/],
+    h3_hop_edit_regen_unsupported: [/cannot regenerate a single hop yet/, /暂不支持只重做这一跳/],
+    h3_hop_edit_geometry: [/hop lengths no longer match/, /跳长度与服务端记录不一致/],
+    h3_hop_edit_inconsistent: [/last onward run did not finish/, /上一次往后重做没有完成/],
+    h3_hop_edit_neighbour_unfinished: [/neighbouring hop has not finished/, /相邻的跳还没有生成完成/],
+    h3_hop_edit_busy: [/still generating/, /正在生成/],
+    h3_hop_edit_not_found: [/no longer has this job/, /已经没有这条任务/],
+    h3_hop_edit_interrupted: [/restart interrupted this hop edit/, /打断了这次单跳重做/],
+  };
+  for (const [providerCode, [english, chinese]] of Object.entries(codes)) {
+    const value = failure({ providerCode, message: "长视频服务没能完成这次单跳重做。", httpStatus: 409, providerStatus: "failed" });
+    setActiveLocale("en-US");
+    assert.match(generationFailureMessage(value), english!, providerCode);
+    setActiveLocale("zh-CN");
+    assert.match(generationFailureMessage(value), chinese!, providerCode);
+  }
+  const missing = failure({ providerCode: "h3_hop_edit_not_found", httpStatus: 404, stage: "submit" });
+  setActiveLocale("en-US");
+  assert.match(generationFailureMessage(missing), /no longer has this job/);
+  assert.doesNotMatch(generationFailureMessage(missing), /endpoint/i);
+  for (const providerCode of ["h3_hop_edit_server_error", "h3_hop_edit_something_new"])
+    assert.equal(generationFailureMessage(failure({ providerCode, category: "provider", message: "x" })),
+      generationFailureMessage(failure({ category: "provider", message: "x" })));
+});

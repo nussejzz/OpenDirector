@@ -269,4 +269,14 @@ export const canvasNodes = {
   "canvasNodes.versionComposer.noPrompt": "(no prompt)",
   "canvasNodes.versionComposer.noRecord":
     "This version has no model generation record.",
+  "canvasNodes.version.longVideo": "Revision {revision} · {scope}",
+  "canvasNodes.version.scope.create": "First run",
+  "canvasNodes.version.scope.hop": "This hop only",
+  "canvasNodes.version.scope.onward": "This hop onward",
+  "canvasNodes.version.seamHead": "head seam: {status}",
+  "canvasNodes.version.seamTail": "tail seam: {status}",
+  "canvasNodes.version.seamsAll": "seams: {status}",
+  "canvasNodes.version.applyBlockedLongVideo": "A long-video board follows its long-video job: only the version used in the current final video can be applied. Preview, compare or export the others.",
+  "canvasNodes.version.inFinal": "Used in the current final video",
+  "canvasNodes.version.longVideoNoUndo": "Single-hop edits cannot be undone yet. Older versions can be previewed, compared and exported.",
 } as const;

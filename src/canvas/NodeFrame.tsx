@@ -3,10 +3,12 @@ import { Handle, Position } from "@xyflow/react";
 import type { CanvasNodeKind } from "./model";
 import { CanvasActionsContext } from "./CanvasActionsContext";
 import { CanvasIcon } from "./CanvasIcon";
-import { useI18n } from "../i18n/I18nProvider.tsx";
+import { useI18n, type Translate } from "../i18n/I18nProvider.tsx";
 import type { MessageKey } from "../i18n/messages";
 import type { PipelineStepStatus } from "./workspace/useWorkspaceGeneration.ts";
 import { displayNodeTitle } from "./nodeTitle.ts";
+import type { SeamState, SeamStatus } from "./longVideoBoard.ts";
+import "./long-video-board.css";
 
 const PIPELINE_STEP_LABELS: Record<PipelineStepStatus, MessageKey> = {
   pending: "canvas.pipeline.step.pending",
@@ -19,6 +21,27 @@ const PIPELINE_STEP_LABELS: Record<PipelineStepStatus, MessageKey> = {
   skipped: "canvas.pipeline.step.skipped",
   cancelled: "canvas.pipeline.step.cancelled",
 };
+
+const SEAM_LABELS: Record<SeamState, MessageKey> = {
+  match: "canvas.seam.match",
+  mismatch: "canvas.seam.mismatch",
+  review: "canvas.seam.review",
+  unchecked: "canvas.seam.unchecked",
+};
+const SEAM_SIDES: Record<SeamState, MessageKey> = {
+  match: "canvas.seam.side.match",
+  mismatch: "canvas.seam.side.mismatch",
+  review: "canvas.seam.side.review",
+  unchecked: "canvas.seam.side.unchecked",
+};
+
+function seamTitle(seam: SeamStatus, t: Translate) {
+  const side = (state: SeamState | null | undefined) => t(state ? SEAM_SIDES[state] : "canvas.seam.side.none");
+  if (seam.revision === undefined) return t(SEAM_LABELS[seam.status]);
+  return seam.head === undefined && seam.tail === undefined
+    ? t("canvas.seam.titleFinal", { revision: seam.revision, status: side(seam.status) })
+    : t("canvas.seam.title", { revision: seam.revision, head: side(seam.head), tail: side(seam.tail) });
+}
 
 /** Shared node chrome and title editing; each node renderer owns only its contents. */
 export function NodeFrame({
@@ -44,6 +67,7 @@ export function NodeFrame({
   const locked = Boolean(actions?.isLocked(id));
   const target = actions?.referenceTargetState?.(id);
   const pipelineStep = actions?.pipelineStep?.(id);
+  const seam = actions?.seamStatus?.(id);
   const editing = actions?.nameEdit?.id === id;
   const input = useRef<HTMLInputElement>(null);
   const finished = useRef(false);
@@ -147,6 +171,15 @@ export function NodeFrame({
             title={pipelineStep.issue?.message ?? t(PIPELINE_STEP_LABELS[pipelineStep.status])}
           >
             {t(PIPELINE_STEP_LABELS[pipelineStep.status])}
+          </span>
+        )}
+        {seam && (
+          <span
+            className={`cw-seam-pill cw-seam-pill-${seam.status}${pipelineStep ? "" : " cw-node-pipeline-badge"}`}
+            data-seam-status={seam.status}
+            title={seamTitle(seam, t)}
+          >
+            {t(SEAM_LABELS[seam.status])}
           </span>
         )}
         {locked && <CanvasIcon name="lock" size={12} />}

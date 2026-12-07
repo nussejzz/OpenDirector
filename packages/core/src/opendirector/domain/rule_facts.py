@@ -58,6 +58,12 @@ CONTROL_VIDEO_SECONDS = (4, 30)
 # self-hosted long-video continuation service reaches the contract bound.
 VIDEO_SECONDS_MAX = 60
 LONG_VIDEO_SECONDS_MAX = 300
+# A long-video board row is one continuation hop: frames of the first hop, then
+# the new frames of each later one, for image-only boards and with a reference video.
+LONG_VIDEO_FPS = 24
+LONG_VIDEO_HOP_FRAMES = {'image': (277, 255), 'video': (124, 102)}
+LONG_VIDEO_ROW_LIMIT = {kind: 1 + (LONG_VIDEO_SECONDS_MAX * LONG_VIDEO_FPS - first) // step
+                        for kind, (first, step) in LONG_VIDEO_HOP_FRAMES.items()}
 # Identifiers sent to a speech adapter. Stored specs may also keep a Unicode
 # display name; that contract pattern is STORED_VOICE_PATTERN and is not a
 # JavaScript \\w check.
@@ -96,6 +102,9 @@ def facts_payload():
         'serviceVoicePattern': SERVICE_VOICE_PATTERN,
         'storedVoicePattern': STORED_VOICE_PATTERN,
         'videoAspectRatios': list(VIDEO_ASPECT_RATIOS),
+        'h3LongVideoFps': LONG_VIDEO_FPS,
+        'h3LongVideoHopFrames': {kind: list(frames) for kind, frames in LONG_VIDEO_HOP_FRAMES.items()},
+        'h3LongVideoRowLimit': LONG_VIDEO_ROW_LIMIT,
     }
 
 

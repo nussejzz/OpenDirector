@@ -2083,3 +2083,84 @@ test("cancelling a link import while its registration receipt is pending keeps t
     globalThis.fetch = original;
   }
 });
+
+function hopSnapshot() {
+  const base = empty();
+  const projectId = base.project.id,
+    specId = crypto.randomUUID(),
+    itemId = crypto.randomUUID();
+  const snapshot: ProjectSnapshot = {
+    ...base,
+    generationSpecs: [{ id: specId, projectId, kind: "video", revision: 3 } as unknown as ProjectSnapshot["generationSpecs"][number]],
+    canvasItems: [{
+      id: itemId, projectId, kind: "video", revision: 2, visible: true,
+      binding: { role: "generation", objectRef: { objectType: "generation_spec", id: specId } },
+    } as unknown as CanvasItem],
+  };
+  return { snapshot, specId, itemId };
+}
+
+test("a long-video row submits its scope and seed with the generation", async () => {
+  const fetch = globalThis.fetch;
+  const { snapshot, specId, itemId } = hopSnapshot();
+  const client = new CreationClient(snapshot.project.id);
+  client.install(snapshot);
+  const submitted: Record<string, any>[] = [];
+  globalThis.fetch = async (url, options) => {
+    if (String(url).endsWith("/commands")) {
+      const body = JSON.parse(options!.body as string);
+      submitted.push(body);
+      return Response.json({ commandId: body.commandId, projectId: body.projectId, status: "accepted",
+        inputFingerprint: "a".repeat(64), changed: [], jobIds: [], issues: [], eventCursor: 1 });
+    }
+    return Response.json({ snapshot, edges: [] });
+  };
+  try {
+    await client.submit(itemId, "if_current", undefined, undefined, { longVideoScope: "hop", longVideoSeed: "keep" });
+    await client.submit(itemId, "if_current", undefined, undefined, { longVideoScope: "onward" });
+    await client.submit(itemId);
+    assert.equal(submitted[0]!.type, "generation.submit");
+    assert.equal(submitted[0]!.payload.specId, specId);
+    assert.equal(submitted[0]!.payload.longVideoScope, "hop");
+    assert.equal(submitted[0]!.payload.longVideoSeed, "keep");
+    assert.deepEqual(submitted[0]!.expectedVersions, [
+      { objectType: "generation_spec", id: specId, revision: 3 },
+      { objectType: "canvas_item", id: itemId, revision: 2 },
+    ]);
+    assert.equal(submitted[1]!.payload.longVideoScope, "onward");
+    assert.equal("longVideoSeed" in submitted[1]!.payload, false);
+    assert.equal("longVideoScope" in submitted[2]!.payload, false);
+  } finally {
+    globalThis.fetch = fetch;
+  }
+});
+
+test("an unknown hop-only delivery is replayed as sent even when the next click asks for onward", async () => {
+  const fetch = globalThis.fetch;
+  const { snapshot, itemId } = hopSnapshot();
+  const client = new CreationClient(snapshot.project.id);
+  client.install(snapshot);
+  const submitted: Record<string, any>[] = [];
+  globalThis.fetch = async (url, options) => {
+    const path = String(url);
+    if (path.endsWith("/commands")) {
+      const body = JSON.parse(options!.body as string);
+      submitted.push(body);
+      if (submitted.length === 1) throw new TypeError("response lost");
+      return Response.json({ commandId: body.commandId, projectId: body.projectId, status: "accepted",
+        inputFingerprint: "a".repeat(64), changed: [], jobIds: [crypto.randomUUID()], issues: [], eventCursor: 1 });
+    }
+    if (path.includes("/receipts/"))
+      return Response.json({ detail: "not committed yet" }, { status: 404 });
+    return Response.json({ snapshot, edges: [] });
+  };
+  try {
+    await assert.rejects(client.submit(itemId, "if_current", undefined, undefined, { longVideoScope: "hop", longVideoSeed: "new" }));
+    await client.submit(itemId, "if_current", undefined, undefined, { longVideoScope: "onward" });
+    assert.equal(submitted.length, 2);
+    assert.deepEqual(submitted[1], submitted[0]);
+    assert.equal(submitted[1]!.payload.longVideoScope, "hop");
+  } finally {
+    globalThis.fetch = fetch;
+  }
+});

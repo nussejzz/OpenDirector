@@ -48,6 +48,7 @@ import { CANVAS_TOOLS, type CanvasToolTask } from "../toolCatalog";
 import { translateToolText } from "../toolText.ts";
 import { imagePresetsFromFields, presetImageTitles, presetSkillText } from "../promptSkill.ts";
 import type { WorkspaceRuntime } from "./runtimeTypes.ts";
+import { boardMemberOf, type LongVideoRunOptions } from "../longVideoBoard.ts";
 import { toolOutputKind, jobTime, incomingNodes } from "./workspaceChrome.tsx";
 import type { ServiceRun } from "./workspaceChrome.tsx";
 
@@ -270,6 +271,7 @@ export function useWorkspaceGeneration(
         resultMode === "additional" ? "candidate_only" : "if_current",
         request.batchId,
         run.controller.signal,
+        request.longVideo,
       );
       if (run.controller.signal.aborted) {
         // Once sent, await the original receipt before cancelling its jobs.
@@ -657,7 +659,7 @@ export function useWorkspaceGeneration(
     const config = backendModel(settings, backendCatalog.models);
     return presetSkillText(preset, presetImageTitles(settings, sources, config), settings.faceEmphasis === true);
   };
-  const runServiceGeneration = (node: CanvasNode, incoming: CanvasNode[]) => {
+  const runServiceGeneration = (node: CanvasNode, incoming: CanvasNode[], longVideo?: LongVideoRunOptions) => {
     const document = historyRef.current.present;
     const assets = submissionAssets();
     const plan = serviceGenerationPlan({
@@ -674,12 +676,13 @@ export function useWorkspaceGeneration(
       notify(plan.message ?? t("canvas.workspace.error.modelUnavailable"));
       return Promise.resolve<string[]>([]);
     }
-    const batchId = plan.count > 1 ? crypto.randomUUID() : undefined;
+    const count = boardMemberOf(document, node.id) ? 1 : plan.count;
+    const batchId = count > 1 ? crypto.randomUUID() : undefined;
     const runs: Promise<string[]>[] = [];
-    for (let index = 0; index < plan.count; index++)
+    for (let index = 0; index < count; index++)
       runs.push(
         runServiceTask(
-          { ...plan.request, batchId, executionSlot: index },
+          { ...plan.request, batchId, executionSlot: index, ...(longVideo ? { longVideo } : {}) },
           plan.origin,
           plan.label,
           index === 0 ? "replace" : "additional",
@@ -722,7 +725,7 @@ export function useWorkspaceGeneration(
     }
   };
   /** Starts a node's generation; resolves to the accepted job IDs (none when it did not start). */
-  const prepareGeneration = (nodeId: string): Promise<string[]> => {
+  const prepareGeneration = (nodeId: string, longVideo?: LongVideoRunOptions): Promise<string[]> => {
     const none = Promise.resolve<string[]>([]);
     const current = historyRef.current.present;
     const node = current.nodes.find((node) => node.id === nodeId);
@@ -758,7 +761,7 @@ export function useWorkspaceGeneration(
     const settings = getNodeGenerationSettings(node, backendCatalog.models);
     if (settings.modelConfigId) {
       try {
-        return runServiceGeneration(node, incoming);
+        return runServiceGeneration(node, incoming, longVideo);
       } catch (error) {
         notify(errorMessage(error));
       }

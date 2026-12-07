@@ -27,6 +27,7 @@ import { tNow } from "../i18n/messages.ts";
 import { parseAssetSource } from "./assetSource.ts";
 import { PriorityLimiter } from "./priorityLimiter.ts";
 import { abortable, resilientRead, type ReadOptions } from "./resilientRead.ts";
+import type { LongVideoRunOptions } from "../canvas/longVideoBoard.ts";
 
 export type CreationOperation = BatchPayloadInput["operations"][number];
 export interface VideoConversionTask {
@@ -923,10 +924,11 @@ export class CreationClient {
     policy: "if_current" | "candidate_only" = "if_current",
     batchId?: string,
     signal?: AbortSignal,
+    longVideo?: LongVideoRunOptions,
   ) {
     const run = () => {
       signal?.throwIfAborted();
-      return this.submitCurrent(itemId, policy, batchId, signal);
+      return this.submitCurrent(itemId, policy, batchId, signal, longVideo);
     };
     const pending = this.submissions.then(run, run);
     this.submissions = pending;
@@ -937,6 +939,7 @@ export class CreationClient {
     policy: "if_current" | "candidate_only",
     batchId?: string,
     signal?: AbortSignal,
+    longVideo?: LongVideoRunOptions,
   ) {
     await this.refresh();
     signal?.throwIfAborted();
@@ -961,6 +964,8 @@ export class CreationClient {
         adoptionPolicy: policy,
         batchId,
         showAdditionalResult: spec.kind !== "video" && policy === "candidate_only",
+        ...(longVideo?.longVideoScope ? { longVideoScope: longVideo.longVideoScope } : {}),
+        ...(longVideo?.longVideoSeed ? { longVideoSeed: longVideo.longVideoSeed } : {}),
       },
       [
         objectVersion("generation_spec", spec),

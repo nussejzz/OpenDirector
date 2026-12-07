@@ -45,7 +45,22 @@ export const RULE_FACTS = {
     "5:4",
     "4:5",
     "2:1"
-  ]
+  ],
+  "h3LongVideoFps": 24,
+  "h3LongVideoHopFrames": {
+    "image": [
+      277,
+      255
+    ],
+    "video": [
+      124,
+      102
+    ]
+  },
+  "h3LongVideoRowLimit": {
+    "image": 28,
+    "video": 70
+  }
 } as const;
 
 function unique(values: readonly string[]): string[] {

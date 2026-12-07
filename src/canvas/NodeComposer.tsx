@@ -88,6 +88,13 @@ import {
   frameImageLimitMessage,
 } from "./frameReferences.ts";
 import { composerReferenceVisibility } from "./composerReferenceVisibility.ts";
+import {
+  hopScopes,
+  hopSeconds,
+  type LongVideoRow,
+  type LongVideoRunOptions,
+  type LongVideoScope,
+} from "./longVideoBoard.ts";
 
 export interface NodeComposerProps {
   selectedNode: CanvasNode | null;
@@ -97,7 +104,9 @@ export interface NodeComposerProps {
   /** Images available for the preset preview, including sources hidden on the canvas. */
   presetSources?: readonly CanvasNode[];
   onUpdate: (data: Partial<CanvasNodeData>) => void;
-  onRun: () => void;
+  onRun: (options?: LongVideoRunOptions) => void;
+  /** A long-video board row: its run button chooses this hop only or this hop onward. */
+  longVideoRow?: LongVideoRow | null;
   lastOptimizedText?: string;
   onPromptOptimized?: (text: string) => void;
   onOptimizePrompt?: (
@@ -129,7 +138,7 @@ export interface NodeComposerProps {
 
 export type ComposerSettings = GenerationSettings;
 const ratios = GENERATION_RATIOS;
-type Panel = "parameters" | "duration" | "voices" | null;
+type Panel = "parameters" | "duration" | "voices" | "longVideo" | null;
 /** 239 s → "3:59", for reference lengths. */
 function clockTime(seconds: number) {
   const whole = Math.round(seconds);
@@ -156,6 +165,7 @@ export function NodeComposer({
   presetSources,
   onUpdate,
   onRun,
+  longVideoRow,
   lastOptimizedText,
   onPromptOptimized,
   onOptimizePrompt,
@@ -187,6 +197,7 @@ export function NodeComposer({
   const pendingOptimization = useRef<AbortController | null>(null);
   const restoreFocus = useRef(false);
   const [optimizing, setOptimizing] = useState(false);
+  const [keepSeed, setKeepSeed] = useState(false);
   /** Preset popovers hold their own anchor: they are not composer panels. */
   const [presetPromptAnchor, setPresetPromptAnchor] =
     useState<HTMLElement | null>(null);
@@ -507,7 +518,18 @@ export function NodeComposer({
             (_, index) => duration.min + index * duration.step,
           )
         : [];
-  const hasDurationPicker = supportsControl || durationValues.length > 0;
+  const hasDurationPicker = !longVideoRow && (supportsControl || durationValues.length > 0);
+  const scopes = longVideoRow ? hopScopes(longVideoRow) : null;
+  const hopLength = longVideoRow ? hopSeconds(longVideoRow.hasVideo) : null;
+  const fixedLength = hopLength && t("generation.longVideo.fixedLength", {
+    first: +hopLength.first.toFixed(3),
+    step: +hopLength.step.toFixed(3),
+  });
+  const runScope = (scope: LongVideoScope) =>
+    onRun(scope === "hop"
+      ? { longVideoScope: "hop", longVideoSeed: keepSeed ? "keep" : "new" }
+      : { longVideoScope: "onward" });
+  const runPrimary = () => (scopes ? runScope(scopes.primary) : onRun());
   const videoModes = [
     ["reference", t("generation.mode.reference")],
     ["first-last", t("generation.mode.firstLast")],
@@ -601,6 +623,62 @@ export function NodeComposer({
     composer: rootRef.current,
     onClose: () => setPanel(null),
   };
+
+  const runButton = (
+    <TooltipButton
+      type="button"
+      className={`cw-run-button${running ? " cw-run-button-cancel" : ""}`}
+      aria-label={
+        running
+          ? t("generation.action.cancel")
+          : scopes
+            ? t(scopes.primary === "hop" ? "generation.longVideo.runHop" : "generation.longVideo.runOnward")
+            : t("generation.action.submit")
+      }
+      label={
+        running
+          ? t("generation.action.cancel")
+          : canRun
+            ? scopes
+              ? t(scopes.primary === "hop" ? "generation.longVideo.runHop" : "generation.longVideo.runOnward")
+              : backend
+                ? t("generation.action.submitLocal")
+                : t("generation.action.submitNoModel")
+            : (blocker ?? t("generation.action.completeParams"))
+      }
+      shortcut={
+        !running && canRun
+          ? navigator.platform.includes("Mac")
+            ? "⌘ Enter"
+            : "Ctrl Enter"
+          : undefined
+      }
+      disabled={optimizing || (!running && !canRun)}
+      onClick={
+        running
+          ? onCancel
+          : () => {
+              if (!pendingOptimization.current) runPrimary();
+            }
+      }
+    >
+      <CanvasIcon name={running ? "stop" : "arrowUp"} size={20} />
+    </TooltipButton>
+  );
+  const scopeButton = (
+    <TooltipButton
+      type="button"
+      className={`cw-long-video-scope${panel === "longVideo" ? " cw-is-active" : ""}`}
+      aria-label={t("generation.longVideo.scopes")}
+      label={t("generation.longVideo.scopes")}
+      aria-haspopup="dialog"
+      aria-expanded={panel === "longVideo"}
+      disabled={optimizing}
+      onClick={(event) => togglePanel("longVideo", event.currentTarget)}
+    >
+      <CanvasIcon name="chevronDown" size={12} />
+    </TooltipButton>
+  );
 
   return (
     <GenerationComposerShell
@@ -895,7 +973,7 @@ export function NodeComposer({
             }
           }}
           onRun={() => {
-            if (canRun && !running && !pendingOptimization.current) onRun();
+            if (canRun && !running && !pendingOptimization.current) runPrimary();
           }}
           label={
             reading
@@ -1452,7 +1530,12 @@ export function NodeComposer({
               <CanvasIcon name="plus" size={16} />
             </TooltipButton>
           )}
-          {mode === "video" && (
+          {mode === "video" && fixedLength && (
+            <span className="cw-long-video-length" title={fixedLength}>
+              {fixedLength}
+            </span>
+          )}
+          {mode === "video" && !longVideoRow && (
             <button
               type="button"
               className={`cw-duration-trigger${panel === "duration" ? " cw-is-active" : ""}`}
@@ -1519,42 +1602,62 @@ export function NodeComposer({
             </TooltipButton>
           )}
         </div>
-        <TooltipButton
-          type="button"
-          className={`cw-run-button${running ? " cw-run-button-cancel" : ""}`}
-          aria-label={
-            running
-              ? t("generation.action.cancel")
-              : t("generation.action.submit")
-          }
-          label={
-            running
-              ? t("generation.action.cancel")
-              : canRun
-                ? backend
-                  ? t("generation.action.submitLocal")
-                  : t("generation.action.submitNoModel")
-                : (blocker ?? t("generation.action.completeParams"))
-          }
-          shortcut={
-            !running && canRun
-              ? navigator.platform.includes("Mac")
-                ? "⌘ Enter"
-                : "Ctrl Enter"
-              : undefined
-          }
-          disabled={optimizing || (!running && !canRun)}
-          onClick={
-            running
-              ? onCancel
-              : () => {
-                  if (!pendingOptimization.current) onRun();
-                }
-          }
-        >
-          <CanvasIcon name={running ? "stop" : "arrowUp"} size={20} />
-        </TooltipButton>
+        {scopes && !running ? (
+          <div className="cw-long-video-run">
+            {scopeButton}
+            {runButton}
+          </div>
+        ) : (
+          runButton
+        )}
       </div>
+      {panel === "longVideo" && scopes && (
+        <ComposerPopover
+          {...popoverProps}
+          className="cw-long-video-popover"
+          label={t("generation.longVideo.scopes")}
+          placement="above-anchor"
+        >
+          <button
+            type="button"
+            className="cw-long-video-option"
+            disabled={!canRun || scopes.hop === "disabled"}
+            aria-describedby="cw-long-video-hop-hint"
+            onClick={() => {
+              setPanel(null);
+              if (!pendingOptimization.current) runScope("hop");
+            }}
+          >
+            <strong>{t("generation.longVideo.runHop")}</strong>
+            <small id="cw-long-video-hop-hint">
+              {t(scopes.hop === "disabled" ? "generation.longVideo.hopDisabledVideo" : "generation.longVideo.hopHint")}
+            </small>
+            {scopes.hop === "first" && <small>{t("generation.longVideo.hopFirstRow")}</small>}
+          </button>
+          <button
+            type="button"
+            className="cw-long-video-option"
+            disabled={!canRun}
+            onClick={() => {
+              setPanel(null);
+              if (!pendingOptimization.current) runScope("onward");
+            }}
+          >
+            <strong>{t("generation.longVideo.runOnward")}</strong>
+            <small>{t("generation.longVideo.onwardHint")}</small>
+          </button>
+          <label className="cw-audio-toggle cw-long-video-seed">
+            <span>{t("generation.longVideo.keepSeed")}</span>
+            <input
+              type="checkbox"
+              checked={keepSeed}
+              disabled={scopes.hop === "disabled"}
+              onChange={(event) => setKeepSeed(event.target.checked)}
+            />
+          </label>
+          <p className="cw-long-video-note">{t("generation.longVideo.dialogueHint")}</p>
+        </ComposerPopover>
+      )}
       {panel === "duration" && mode === "video" && (
         <ComposerPopover
           {...popoverProps}

@@ -1,0 +1,179 @@
+/** Long-video boards on the canvas: which row a node is, how it may regenerate and its seams. */
+import type { CanvasItem, ProjectSnapshot } from "../contracts/generated.ts";
+import { RULE_FACTS } from "../contracts/ruleFacts.generated.ts";
+import { displayedAssetId } from "../backend/creationClient.ts";
+import { incomingReferenceNodes } from "./generationReferenceContent.ts";
+import type { CanvasDocument, CanvasNode } from "./model.ts";
+
+export type LongVideoMarker = NonNullable<CanvasNode["longVideo"]>;
+export type LongVideoScope = "hop" | "onward";
+export type LongVideoSeed = "new" | "keep";
+export interface LongVideoRunOptions {
+  longVideoScope?: LongVideoScope;
+  longVideoSeed?: LongVideoSeed;
+}
+export interface LongVideoRow {
+  hop: number;
+  rows: number;
+  boardId: string;
+  finalId: string;
+  hasVideo: boolean;
+}
+export interface HopScopes {
+  primary: LongVideoScope;
+  hop: "enabled" | "disabled" | "first";
+}
+export type SeamState = "match" | "mismatch" | "review" | "unchecked";
+export interface SeamStatus {
+  status: SeamState;
+  revision?: number;
+  /** null: the row has no seam on that side. */
+  head?: SeamState | null;
+  tail?: SeamState | null;
+}
+
+const RANK: Record<SeamState, number> = { match: 0, unchecked: 1, review: 2, mismatch: 3 };
+const CHECKED = new Set(["match", "mismatch", "review"]);
+
+export function longVideoMarker(value: unknown): LongVideoMarker | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const { role, hop } = value as { role?: unknown; hop?: unknown };
+  if (role === "board" && (hop === undefined || hop === null)) return { role };
+  if (role === "row" && Number.isSafeInteger(hop) && (hop as number) >= 0) return { role, hop: hop as number };
+  return undefined;
+}
+
+function generationVideo(node: CanvasNode) {
+  return node.type === "video" && Boolean(node.data.settings);
+}
+
+/** The board a final or hop video node belongs to, or null for any other node. */
+export function boardMemberOf(document: CanvasDocument, nodeId: string) {
+  const nodes = new Map(document.nodes.map((node) => [node.id, node]));
+  const node = nodes.get(nodeId);
+  const parent = node?.parentId ? nodes.get(node.parentId) : undefined;
+  if (!node || !generationVideo(node) || parent?.type !== "group" || !parent.longVideo) return null;
+  const board = parent.longVideo.role === "board" ? parent : parent.parentId ? nodes.get(parent.parentId) : undefined;
+  if (board?.type !== "group" || board.longVideo?.role !== "board") return null;
+  const finals = document.nodes.filter((item) => item.parentId === board.id && generationVideo(item));
+  if (finals.length !== 1 || (parent === board && finals[0]!.id !== node.id)) return null;
+  const rows = document.nodes.filter((item) => item.parentId === board.id && item.type === "group" &&
+    item.longVideo?.role === "row").length;
+  return { boardId: board.id, finalId: finals[0]!.id, hop: parent === board ? null : parent.longVideo.hop ?? null, rows };
+}
+
+/** The row a hop video node regenerates, or null when the node is not a board row's hop. */
+export function boardRowOf(document: CanvasDocument, nodeId: string): LongVideoRow | null {
+  const member = boardMemberOf(document, nodeId);
+  if (!member || member.hop === null) return null;
+  const hasVideo = incomingReferenceNodes(document, member.finalId, true).some((node) => node.type === "video");
+  return { hop: member.hop, rows: member.rows, boardId: member.boardId, finalId: member.finalId, hasVideo };
+}
+
+/** Which scope a row's run button starts and whether "this hop only" is offered. */
+export function hopScopes(row: Pick<LongVideoRow, "hop" | "rows" | "hasVideo">): HopScopes {
+  if (row.hasVideo) return { primary: "onward", hop: "disabled" };
+  if (row.hop === 0 && row.rows >= 2) return { primary: "onward", hop: "first" };
+  return { primary: "hop", hop: "enabled" };
+}
+
+export function hopFrames(hasVideo: boolean): readonly [number, number] {
+  const [first, step] = RULE_FACTS.h3LongVideoHopFrames[hasVideo ? "video" : "image"];
+  return [first, step];
+}
+
+export function hopSeconds(hasVideo: boolean) {
+  const [first, step] = hopFrames(hasVideo);
+  return { first: first / RULE_FACTS.h3LongVideoFps, step: step / RULE_FACTS.h3LongVideoFps };
+}
+
+export function boardSeconds(rows: number, hasVideo: boolean) {
+  const [first, step] = hopFrames(hasVideo);
+  return (first + step * Math.max(0, rows - 1)) / RULE_FACTS.h3LongVideoFps;
+}
+
+export function boardRowLimit(hasVideo: boolean): number {
+  return RULE_FACTS.h3LongVideoRowLimit[hasVideo ? "video" : "image"];
+}
+
+function worst(states: readonly SeamState[]): SeamState {
+  return states.reduce<SeamState>((value, state) => RANK[state] > RANK[value] ? state : value, "match");
+}
+
+function seamList(facts: unknown) {
+  const seams = facts && typeof facts === "object" ? (facts as { seams?: unknown }).seams : undefined;
+  return Array.isArray(seams) ? seams.filter((seam): seam is { hop: number; status: SeamState } =>
+    Boolean(seam) && typeof seam === "object" && Number.isSafeInteger(seam.hop) && CHECKED.has(seam.status)) : null;
+}
+
+/** A final video's seams around one row (or all of them for the final node), worst first. */
+export function seamStatusFor(row: { hop: number; rows: number } | null, facts: unknown): SeamStatus {
+  const revision = facts && typeof facts === "object" ? (facts as { revision?: unknown }).revision : undefined;
+  const base = Number.isSafeInteger(revision) ? { revision: revision as number } : {};
+  const seams = seamList(facts);
+  const at = (hop: number): SeamState => seams?.find((seam) => seam.hop === hop)?.status ?? "unchecked";
+  if (!row) {
+    const states = seams?.map((seam) => seam.status) ?? [];
+    return { ...base, status: seams && states.length ? worst(states) : "unchecked" };
+  }
+  const head = row.hop > 0 ? at(row.hop) : null;
+  const tail = row.hop + 1 < row.rows ? at(row.hop + 1) : null;
+  const sides = [head, tail].filter((state): state is SeamState => state !== null);
+  return { ...base, status: sides.length ? worst(sides) : "unchecked", head, tail };
+}
+
+function shownAsset(snapshot: ProjectSnapshot, item: CanvasItem) {
+  return displayedAssetId(item, (specId) => {
+    const spec = snapshot.generationSpecs.find((value) => value.id === specId);
+    return snapshot.results.find((result) => result.id === spec?.currentResultId)?.asset.assetId;
+  });
+}
+
+function shownJobFacts(snapshot: ProjectSnapshot, assetId: string) {
+  const result = snapshot.results.find((value) => value.asset.assetId === assetId);
+  const job = result ? snapshot.jobs.find((value) => value.id === result.jobId) : undefined;
+  return job?.technicalCheck?.facts?.h3LongVideo;
+}
+
+/** Seam badges of every board's final node and hop nodes, from the final video each board shows. */
+export function seamBadges(snapshot: ProjectSnapshot): Map<string, SeamStatus> {
+  const badges = new Map<string, SeamStatus>();
+  const items = snapshot.canvasItems.filter((item) => item.visible);
+  const groups = new Map(items.flatMap((item) => item.kind === "group" && item.longVideo ? [[item.id, item]] : []));
+  const videos = items.filter((item) => item.kind === "video" && item.binding.role === "generation");
+  for (const board of groups.values()) {
+    if (board.kind !== "group" || board.longVideo?.role !== "board") continue;
+    const finals = videos.filter((item) => item.parentId === board.id);
+    const rows = [...groups.values()].filter((group) => group.parentId === board.id && group.kind === "group" &&
+      group.longVideo?.role === "row");
+    const shown = finals.length === 1 ? shownAsset(snapshot, finals[0]!) : undefined;
+    if (!shown || rows.length < 2) continue;
+    const facts = shownJobFacts(snapshot, shown);
+    badges.set(finals[0]!.id, seamStatusFor(null, facts));
+    for (const group of rows) {
+      const hop = group.kind === "group" ? group.longVideo?.hop : undefined;
+      const node = videos.filter((item) => item.parentId === group.id);
+      if (typeof hop === "number" && node.length === 1)
+        badges.set(node[0]!.id, seamStatusFor({ hop, rows: rows.length }, facts));
+    }
+  }
+  return badges;
+}
+
+export interface LongVideoVersion {
+  revision: number | null;
+  scope: "create" | "hop" | "onward";
+  hop: number | null;
+  seams?: unknown;
+  inFinal: boolean;
+}
+
+/** The seams a board version recorded: each side of a row's hop, or every seam of a final video. */
+export function versionSeams(version: LongVideoVersion): { side: "head" | "tail" | "all"; state: SeamState }[] {
+  const facts = version.seams && typeof version.seams === "object" ? version.seams as Record<string, unknown> : {};
+  if (version.hop === null) return [{ side: "all", state: seamStatusFor(null, facts).status }];
+  const state = (value: unknown): SeamState => value && typeof value === "object" &&
+    CHECKED.has((value as { status?: string }).status ?? "") ? (value as { status: SeamState }).status : "unchecked";
+  if (!("head" in facts) && !("tail" in facts)) return [{ side: "all", state: "unchecked" }];
+  return (["head", "tail"] as const).flatMap((side) => facts[side] ? [{ side, state: state(facts[side]) }] : []);
+}

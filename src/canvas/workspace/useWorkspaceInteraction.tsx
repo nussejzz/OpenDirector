@@ -123,6 +123,7 @@ export function useWorkspaceInteraction(rt: WorkspaceRuntime, readOnly: boolean)
     toolbarElement,
     ungroup,
     versionCounts,
+    seamBadges,
     versionHistory,
     viewportMoving,
     zoom,
@@ -1075,6 +1076,7 @@ export function useWorkspaceInteraction(rt: WorkspaceRuntime, readOnly: boolean)
       else if (n) setRename({ id, value: n.data.title });
     },
     versionCount: (id: string) => versionCounts[id] ?? 0,
+    seamStatus: (id: string) => seamBadges?.get(id),
     versionsOpen: (id: string) => versionHistory?.itemId === id,
     showVersions: (id: string, anchor: DOMRect) => {
       const preparation = (async () => {

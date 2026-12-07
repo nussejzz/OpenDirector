@@ -21,12 +21,15 @@ import { NodeVersionComposer } from "./NodeVersionComposer";
 import "./generation-composer.css";
 import "./node-editors.css";
 import "./node-version-history.css";
+import "./long-video-board.css";
 import { useT } from "../i18n/I18nProvider.tsx";
 import {
   adoptableVersion,
   artifactNote,
   artifactRoleKey,
 } from "./artifactLabel.ts";
+import type { MessageKey } from "../i18n/types.ts";
+import { versionSeams, type LongVideoVersion, type SeamState } from "./longVideoBoard.ts";
 
 export interface NodeVersion {
   asset: Asset;
@@ -41,6 +44,7 @@ export interface NodeVersion {
   variant?: string | null;
   track?: string | null;
   targetLanguage?: string | null;
+  longVideo?: LongVideoVersion | null;
 }
 interface VersionListing {
   item: CanvasItem;
@@ -78,6 +82,38 @@ async function readVersions(
     ...value,
     versions: [...value.versions].sort((a, b) => recordedTime(b) - recordedTime(a)),
   };
+}
+
+const SCOPES: Record<LongVideoVersion["scope"], MessageKey> = {
+  create: "canvasNodes.version.scope.create",
+  hop: "canvasNodes.version.scope.hop",
+  onward: "canvasNodes.version.scope.onward",
+};
+const SIDES: Record<SeamState, MessageKey> = {
+  match: "canvas.seam.side.match",
+  mismatch: "canvas.seam.side.mismatch",
+  review: "canvas.seam.side.review",
+  unchecked: "canvas.seam.side.unchecked",
+};
+const SEAM_SIDES = {
+  head: "canvasNodes.version.seamHead",
+  tail: "canvasNodes.version.seamTail",
+  all: "canvasNodes.version.seamsAll",
+} as const;
+
+function LongVideoLine({ version }: { version: LongVideoVersion }) {
+  const t = useT();
+  const scope = t(SCOPES[version.scope]);
+  const parts = [
+    version.revision ? t("canvasNodes.version.longVideo", { revision: version.revision, scope }) : scope,
+    ...versionSeams(version).map(({ side, state }) => t(SEAM_SIDES[side], { status: t(SIDES[state]) })),
+  ];
+  return (
+    <p className="cw-version-long-video" data-in-final={version.inFinal}>
+      <span>{parts.join(" · ")}</span>
+      {version.inFinal && <span className="cw-version-in-final">{t("canvasNodes.version.inFinal")}</span>}
+    </p>
+  );
 }
 
 /** One inventory request per content change, never per node or pointer movement. */
@@ -285,10 +321,13 @@ export function NodeVersionHistory({
   onExported,
   exportPosition,
   kind,
+  longVideoBoard = false,
 }: {
   projectId: string;
   itemId: string;
   kind?: string;
+  /** A long-video board node applies only the version its final video uses. */
+  longVideoBoard?: boolean;
   anchor: DOMRect;
   preparation: Promise<void>;
   readOnly?: boolean;
@@ -473,6 +512,8 @@ export function NodeVersionHistory({
     ? (viewport.height - height) / 2
     : Math.max(16, Math.min(anchor.top, viewport.height - height - 16));
   const current = listing?.versions.find((row) => row.asset.id === selected);
+  const boardApplicable = !longVideoBoard ||
+    Boolean(current?.longVideo?.inFinal && current.asset.id !== listing?.currentAssetId);
   return (
     <dialog
       ref={dialog}
@@ -530,6 +571,11 @@ export function NodeVersionHistory({
           <CanvasIcon name="close" />
         </button>
       </header>
+      {longVideoBoard && (
+        <p className="cw-version-long-video-note" role="note">
+          {t("canvasNodes.version.longVideoNoUndo")}
+        </p>
+      )}
       <div
         className={`cw-version-list${video ? " cw-video-version-grid" : ""}`}
         role="radiogroup"
@@ -589,6 +635,7 @@ export function NodeVersionHistory({
               ) : (
                 <VersionDetails projectId={projectId} version={version} />
               )}
+              {version.longVideo && <LongVideoLine version={version.longVideo} />}
               {(artifactRole || artifactLabel) && (
                 <p className="cw-version-artifact">
                   {[artifactRole ? t(artifactRole) : "", artifactLabel]
@@ -669,7 +716,7 @@ export function NodeVersionHistory({
                 : t("canvasNodes.version.stopJobs")}
             </button>
           )}
-          <button
+          {boardApplicable ? <button
             className="cw-version-apply"
             title={video ? t("canvasNodes.version.hint") : undefined}
             disabled={
@@ -682,7 +729,11 @@ export function NodeVersionHistory({
             {operation === "apply"
               ? t("canvasNodes.version.applying")
               : t("canvasNodes.version.apply")}
-          </button>
+          </button> : (
+            <small className="cw-version-apply-blocked">
+              {t("canvasNodes.version.applyBlockedLongVideo")}
+            </small>
+          )}
         </div>
       </footer>
     </dialog>

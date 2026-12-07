@@ -1,4 +1,5 @@
 import type { ReferenceContent } from "../canvas/chatReferenceContent.ts";
+import type { LongVideoRunOptions } from "../canvas/longVideoBoard.ts";
 import { generationFailureMessage } from "../canvas/generationFailureText.ts";
 import { creationClient } from "./creationClient.ts";
 import type { BackendVideoMode, ModelConfig } from "./rules.ts";
@@ -76,6 +77,7 @@ export interface GenerationRequest {
   resolution?: string;
   voice?: string;
   references: readonly ReferenceInput[];
+  longVideo?: LongVideoRunOptions;
 }
 
 export interface BackendResult {

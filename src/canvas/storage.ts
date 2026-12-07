@@ -15,6 +15,7 @@ import type {
 import { MAX_ZOOM, MIN_ZOOM } from "./model.ts";
 import { tNow } from "../i18n/messages.ts";
 import { parseAssetSource } from "../backend/assetSource.ts";
+import { longVideoMarker } from "./longVideoBoard.ts";
 
 export interface CanvasStorageError {
   code:
@@ -157,6 +158,7 @@ export function parseDocument(input: unknown): Result<CanvasDocument> {
       ...(typeof raw.locked === "boolean" ? { locked: raw.locked } : {}),
       ...(typeof raw.color === "string" ? { color: raw.color } : {}),
       ...(raw.type === "group" && (raw.autoLayout === "pipeline" || raw.autoLayout === "run") ? { autoLayout: raw.autoLayout } : {}),
+      ...(raw.type === "group" && longVideoMarker(raw.longVideo) ? { longVideo: longVideoMarker(raw.longVideo) } : {}),
       ...(typeof raw.zIndex === "number" ? { zIndex: raw.zIndex } : {}),
       ...(typeof raw.parentId === "string" ? { parentId: raw.parentId } : {}),
     });

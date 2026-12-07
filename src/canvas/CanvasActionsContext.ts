@@ -4,6 +4,7 @@ import type { NodeGenerationActivity } from "./generationActivity";
 import type { TextSelections } from "./TextNodeEditor";
 import type { SubjectMediaSlot } from "./subjectMedia.ts";
 import type { PipelineStep } from "./workspace/useWorkspaceGeneration.ts";
+import type { SeamStatus } from "./longVideoBoard.ts";
 
 export interface CanvasActions {
   readOnly?: boolean;
@@ -15,6 +16,7 @@ export interface CanvasActions {
   changeNameDraft?: (value: string) => void;
   finishNameEdit?: (save: boolean) => void;
   versionCount?: (id: string) => number;
+  seamStatus?: (id: string) => SeamStatus | undefined;
   versionsOpen?: (id: string) => boolean;
   showVersions?: (id: string, anchor: DOMRect) => void;
   upload: (id: string) => void;

@@ -261,7 +261,7 @@ export function NodeSelectionToolbar({
       });
   };
   if (node.type === "group") {
-    if (onRunWorkflow) {
+    if (onRunWorkflow && !node.longVideo) {
       const label: MessageKey = workflowRunning
         ? "canvas.selection.group.running"
         : pipelinePaused
@@ -300,7 +300,7 @@ export function NodeSelectionToolbar({
         run: onRetryPipeline,
         disabled: Boolean(pipelineBusy || locked),
       });
-    if (onForceRerunPipeline)
+    if (onForceRerunPipeline && !node.longVideo)
       editing.push({
         id: "force-rerun-pipeline",
         label: t("canvas.pipeline.action.forceAll"),

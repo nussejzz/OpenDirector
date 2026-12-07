@@ -1,0 +1,147 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { CanvasItem, Job, ProjectSnapshot, ResultVersion } from "../src/contracts/generated.ts";
+import { createDocument, createNode, type CanvasDocument, type CanvasNode } from "../src/canvas/model.ts";
+import {
+  boardMemberOf,
+  boardRowLimit,
+  boardRowOf,
+  boardSeconds,
+  hopScopes,
+  longVideoMarker,
+  seamBadges,
+  seamStatusFor,
+  versionSeams,
+} from "../src/canvas/longVideoBoard.ts";
+
+function generation(node: CanvasNode) {
+  node.data.settings = { model: "ref2va-long", mode: "video", prompt: "" } as CanvasNode["data"]["settings"];
+  return node;
+}
+
+function board(rows: number) {
+  const document: CanvasDocument = createDocument("board");
+  const group = { ...createNode("group"), longVideo: { role: "board" as const } };
+  const final = { ...generation(createNode("video")), parentId: group.id };
+  const hops = Array.from({ length: rows }, (_, hop) => {
+    const row = { ...createNode("group"), parentId: group.id, longVideo: { role: "row" as const, hop } };
+    const image = { ...createNode("image"), parentId: row.id };
+    const video = { ...generation(createNode("video")), parentId: row.id };
+    return { row, image, video };
+  });
+  document.nodes = [group, final, ...hops.flatMap(({ row, image, video }) => [row, image, video])];
+  return { document, group, final, hops };
+}
+
+const seam = (hop: number, status: string) => ({ hop, status, overlapOk: true, videoIdentical: true });
+
+test("a board marker survives only as a board or a numbered row", () => {
+  assert.deepEqual(longVideoMarker({ role: "board" }), { role: "board" });
+  assert.deepEqual(longVideoMarker({ role: "board", hop: null }), { role: "board" });
+  assert.deepEqual(longVideoMarker({ role: "row", hop: 2 }), { role: "row", hop: 2 });
+  for (const value of [{ role: "row" }, { role: "row", hop: -1 }, { role: "row", hop: 1.5 }, { role: "board", hop: 1 }, "row", null])
+    assert.equal(longVideoMarker(value), undefined);
+});
+
+test("a hop node knows its row, the board's final node and whether the board has a reference video", () => {
+  const { document, group, final, hops } = board(3);
+  assert.deepEqual(boardRowOf(document, hops[1]!.video.id), {
+    hop: 1, rows: 3, boardId: group.id, finalId: final.id, hasVideo: false,
+  });
+  assert.equal(boardRowOf(document, final.id), null);
+  assert.equal(boardRowOf(document, hops[1]!.image.id), null);
+  assert.deepEqual(boardMemberOf(document, final.id), { boardId: group.id, finalId: final.id, hop: null, rows: 3 });
+  const clip = createNode("video", { x: 0, y: 0 }, { src: "/clip.mp4" });
+  const audio = createNode("audio", { x: 0, y: 0 }, { src: "/voice.wav" });
+  document.nodes.push(audio);
+  document.edges = [{ id: "voice", source: audio.id, target: final.id }];
+  assert.equal(boardRowOf(document, hops[2]!.video.id)?.hasVideo, false);
+  document.nodes.push(clip);
+  document.edges.push({ id: "clip", source: clip.id, target: final.id });
+  assert.equal(boardRowOf(document, hops[2]!.video.id)?.hasVideo, true);
+  const loose = generation(createNode("video"));
+  document.nodes.push(loose);
+  assert.equal(boardRowOf(document, loose.id), null);
+  assert.equal(boardMemberOf(document, loose.id), null);
+});
+
+test("a row offers this hop only by default except on the first row and on a board with a reference video", () => {
+  assert.deepEqual(hopScopes({ hop: 0, rows: 3, hasVideo: false }), { primary: "onward", hop: "first" });
+  assert.deepEqual(hopScopes({ hop: 1, rows: 3, hasVideo: false }), { primary: "hop", hop: "enabled" });
+  assert.deepEqual(hopScopes({ hop: 2, rows: 3, hasVideo: false }), { primary: "hop", hop: "enabled" });
+  assert.deepEqual(hopScopes({ hop: 0, rows: 1, hasVideo: false }), { primary: "hop", hop: "enabled" });
+  assert.deepEqual(hopScopes({ hop: 1, rows: 3, hasVideo: true }), { primary: "onward", hop: "disabled" });
+});
+
+test("board length and row limit follow the shared hop frames", () => {
+  assert.equal(boardSeconds(3, false).toFixed(2), "32.79");
+  assert.equal(boardSeconds(1, true).toFixed(4), "5.1667");
+  assert.equal(boardRowLimit(false), 28);
+  assert.equal(boardRowLimit(true), 70);
+});
+
+test("a row's seam badge is the worse of its head and tail seams in the final video", () => {
+  const facts = { revision: 4, seams: [seam(1, "match"), seam(2, "review")] };
+  assert.deepEqual(seamStatusFor({ hop: 0, rows: 3 }, facts), { revision: 4, status: "match", head: null, tail: "match" });
+  assert.deepEqual(seamStatusFor({ hop: 1, rows: 3 }, facts), { revision: 4, status: "review", head: "match", tail: "review" });
+  assert.deepEqual(seamStatusFor({ hop: 2, rows: 3 }, facts), { revision: 4, status: "review", head: "review", tail: null });
+  const differ = { revision: 5, seams: [seam(1, "mismatch"), seam(2, "review")] };
+  assert.equal(seamStatusFor({ hop: 1, rows: 3 }, differ).status, "mismatch");
+  assert.equal(seamStatusFor(null, differ).status, "mismatch");
+  assert.equal(seamStatusFor(null, facts).status, "review");
+  assert.equal(seamStatusFor(null, { revision: 1, seams: [seam(1, "match"), seam(2, "match")] }).status, "match");
+  assert.deepEqual(seamStatusFor({ hop: 1, rows: 3 }, undefined), { status: "unchecked", head: "unchecked", tail: "unchecked" });
+  assert.deepEqual(seamStatusFor({ hop: 1, rows: 3 }, { revision: 2, seams: null }),
+    { revision: 2, status: "unchecked", head: "unchecked", tail: "unchecked" });
+  assert.equal(seamStatusFor({ hop: 1, rows: 3 }, { revision: 2, seams: [seam(1, "match")] }).status, "unchecked");
+  assert.equal(seamStatusFor({ hop: 1, rows: 3 }, { revision: 2, seams: [seam(1, "mismatch")] }).status, "mismatch");
+  assert.equal(seamStatusFor(null, { revision: 1 }).status, "unchecked");
+});
+
+test("a version names its run and the seams it recorded", () => {
+  const row = { revision: 3, scope: "hop" as const, hop: 1, inFinal: true };
+  assert.deepEqual(versionSeams({ ...row, seams: { head: seam(1, "match"), tail: seam(2, "review") } }),
+    [{ side: "head", state: "match" }, { side: "tail", state: "review" }]);
+  assert.deepEqual(versionSeams({ ...row, hop: 0, seams: { head: null, tail: seam(1, "match") } }),
+    [{ side: "tail", state: "match" }]);
+  assert.deepEqual(versionSeams({ ...row, seams: { revision: 3, try: 2 } }), [{ side: "all", state: "unchecked" }]);
+  assert.deepEqual(versionSeams({ ...row, seams: null }), [{ side: "all", state: "unchecked" }]);
+  assert.deepEqual(versionSeams({ ...row, hop: null, seams: { seams: [seam(1, "match"), seam(2, "mismatch")] } }),
+    [{ side: "all", state: "mismatch" }]);
+});
+
+test("seam badges follow the result the final node shows", () => {
+  const projectId = crypto.randomUUID();
+  const ids = Array.from({ length: 20 }, () => crypto.randomUUID());
+  const item = (id: string, kind: string, extra: object) => ({
+    id, projectId, kind, title: kind, visible: true, position: { x: 0, y: 0 }, width: 1, height: 1, zIndex: 0,
+    locked: false, revision: 1, parentId: null, ...extra,
+  }) as unknown as CanvasItem;
+  const [boardId, finalId, finalSpec, row0, row1, hop0, hop1, spec0, spec1, asset, resultId, jobId] = ids;
+  const base = {
+    canvasItems: [
+      item(boardId!, "group", { longVideo: { role: "board" }, binding: { role: "container" } }),
+      item(finalId!, "video", { parentId: boardId, binding: { role: "generation", objectRef: { id: finalSpec } } }),
+      item(row0!, "group", { parentId: boardId, longVideo: { role: "row", hop: 0 }, binding: { role: "container" } }),
+      item(row1!, "group", { parentId: boardId, longVideo: { role: "row", hop: 1 }, binding: { role: "container" } }),
+      item(hop0!, "video", { parentId: row0, binding: { role: "generation", objectRef: { id: spec0 } } }),
+      item(hop1!, "video", { parentId: row1, binding: { role: "generation", objectRef: { id: spec1 } } }),
+    ],
+    generationSpecs: [{ id: finalSpec, currentResultId: null }, { id: spec0 }, { id: spec1 }],
+    results: [],
+    jobs: [],
+  };
+  assert.equal(seamBadges(base as unknown as ProjectSnapshot).size, 0);
+  const snapshot = {
+    ...base,
+    generationSpecs: [{ id: finalSpec, currentResultId: resultId }, { id: spec0 }, { id: spec1 }],
+    results: [{ id: resultId, jobId, specId: finalSpec, asset: { assetId: asset } }] as unknown as ResultVersion[],
+    jobs: [{
+      id: jobId, technicalCheck: { status: "passed", message: "", facts: { h3LongVideo: { revision: 2, seams: [seam(1, "review")] } } },
+    }] as unknown as Job[],
+  } as unknown as ProjectSnapshot;
+  const badges = seamBadges(snapshot);
+  assert.deepEqual(badges.get(finalId!), { revision: 2, status: "review" });
+  assert.deepEqual(badges.get(hop0!), { revision: 2, status: "review", head: null, tail: "review" });
+  assert.deepEqual(badges.get(hop1!), { revision: 2, status: "review", head: "review", tail: null });
+});

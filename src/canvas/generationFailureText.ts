@@ -79,6 +79,20 @@ const BY_MESSAGE: Record<string, MessageKey> = {
     "errors.generationFailure.audioSeparationVideo",
 };
 
+/** Hop-edit failures a long-video service names by code; the row and final node both carry them. */
+const HOP_EDIT: Record<string, MessageKey> = {
+  h3_hop_edit_latents_missing_tail: "errors.generationFailure.hopEdit.latentsTail",
+  h3_hop_edit_latents_missing_parent: "errors.generationFailure.hopEdit.latentsParent",
+  h3_hop_edit_latents_missing_server: "errors.generationFailure.hopEdit.latentsServer",
+  h3_hop_edit_regen_unsupported: "errors.generationFailure.hopEdit.unsupported",
+  h3_hop_edit_geometry: "errors.generationFailure.hopEdit.geometry",
+  h3_hop_edit_inconsistent: "errors.generationFailure.hopEdit.inconsistent",
+  h3_hop_edit_neighbour_unfinished: "errors.generationFailure.hopEdit.neighbourUnfinished",
+  h3_hop_edit_busy: "errors.generationFailure.hopEdit.busy",
+  h3_hop_edit_not_found: "errors.generationFailure.hopEdit.notFound",
+  h3_hop_edit_interrupted: "errors.generationFailure.hopEdit.interrupted",
+};
+
 const BY_CATEGORY: Record<string, MessageKey> = {
   input: "errors.generationFailure.input",
   reference: "errors.generationFailure.reference",
@@ -101,6 +115,8 @@ export function generationFailureMessage(
   if (capability) return capability;
   if (failure.providerCode === "voice_not_found")
     return t("errors.generationFailure.voiceNotFound");
+  if (failure.providerCode?.startsWith("h3_hop_edit_"))
+    return t(HOP_EDIT[failure.providerCode] ?? "errors.generationFailure.provider");
   const exact = BY_MESSAGE[failure.message];
   if (exact) return t(exact);
   if (failure.stage === "download")

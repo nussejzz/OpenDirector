@@ -38,6 +38,7 @@ import type { WorkspaceRuntime } from "./runtimeTypes.ts";
 import { incomingNodes } from "./workspaceChrome.tsx";
 import type { FlowNode, ServiceRun } from "./workspaceChrome.tsx";
 
+import { useLongVideoSeams } from "../useLongVideoSeams.ts";
 import { useWorkspaceStore } from "./state.ts";
 
 export function useWorkspaceRuntime(): WorkspaceRuntime {
@@ -84,6 +85,7 @@ export function useWorkspaceRuntime(): WorkspaceRuntime {
     [doc],
   );
   const versionCounts = useNodeVersionCounts(doc.id, ready && !store.switching);
+  const seamBadges = useLongVideoSeams(doc.id, ready && !store.switching);
   const switchPending = useRef(false);
   const projectInstallVersion = useRef(0);
   const revealCreatedNodes = useRef<(nodes: CanvasNode[], allNodes: CanvasNode[]) => void>(() => {});
@@ -329,6 +331,7 @@ export function useWorkspaceRuntime(): WorkspaceRuntime {
   runtime.doc = doc;
   runtime.liveCanvas = liveCanvas;
   runtime.versionCounts = versionCounts;
+  runtime.seamBadges = seamBadges;
   runtime.switchPending = switchPending;
   runtime.projectInstallVersion = projectInstallVersion;
   runtime.revealCreatedNodes = revealCreatedNodes;

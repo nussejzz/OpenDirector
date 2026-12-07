@@ -9,7 +9,7 @@ import math
 import re
 
 from opendirector.domain.projects import ProjectError
-from opendirector.domain.rule_facts import LONG_VIDEO_SECONDS_MAX
+from opendirector.domain.rule_facts import LONG_VIDEO_FPS, LONG_VIDEO_HOP_FRAMES, LONG_VIDEO_ROW_LIMIT, LONG_VIDEO_SECONDS_MAX
 
 H3_LONG_VIDEO_MODEL = 'ref2va-long'
 H3_LONG_VIDEO_RESOLUTION = '768P'
@@ -198,8 +198,8 @@ def h3_long_video_parameters(config, intent, prompt, seed, *, has_video=False):
 # hops from the total length, so every row has the length of its hop: the first
 # hop of the chain, then the new frames of each continuation (a 22-frame overlap
 # with the previous hop is generated again and hidden by the splice).
-H3_LONG_VIDEO_FPS = 24
-H3_LONG_VIDEO_HOP_FRAMES = {False: (277, 255), True: (124, 102)}
+H3_LONG_VIDEO_FPS = LONG_VIDEO_FPS
+H3_LONG_VIDEO_HOP_FRAMES = {False: LONG_VIDEO_HOP_FRAMES['image'], True: LONG_VIDEO_HOP_FRAMES['video']}
 
 
 def row_seconds(hop, has_video):
@@ -213,8 +213,7 @@ def board_seconds(rows, has_video):
 
 
 def board_row_limit(has_video):
-    first, step = H3_LONG_VIDEO_HOP_FRAMES[bool(has_video)]
-    return 1 + (H3_LONG_VIDEO_JOB_SECONDS[1] * H3_LONG_VIDEO_FPS - first) // step
+    return LONG_VIDEO_ROW_LIMIT['video' if has_video else 'image']
 
 
 # Every attempt on one service job shares the job's ID. A re-roll adds the

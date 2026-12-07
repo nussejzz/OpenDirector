@@ -18,7 +18,8 @@ from opendirector.application.creation_tool_assets import CreationToolAssets
 from opendirector.domain.creation.commands import parse_command
 from opendirector.domain.creation.index import object_index
 from opendirector.domain.creation.pipeline import GroupPipelineScope, SelectionPipelineScope, compile_pipeline
-from opendirector.domain.h3_long_video import board_seconds, row_seconds
+from opendirector.domain.h3_long_video import board_row_limit, board_seconds, row_seconds
+from opendirector.domain.rule_facts import facts_payload
 from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.model_configs import ModelConfigs
 from opendirector.integrations.providers import GenerationProviders
@@ -248,6 +249,16 @@ async def ran(runner, projects, pid, session, item, **options):
     assert receipt.status == 'accepted', receipt
     await settled(runner)
     return receipt
+
+
+def test_the_browser_reads_a_board_s_hop_frames_and_row_limit_from_the_shared_facts():
+    facts = facts_payload()
+    for kind, has_video in (('image', False), ('video', True)):
+        first, step = facts['h3LongVideoHopFrames'][kind]
+        assert (row_seconds(0, has_video), row_seconds(1, has_video)) == (first / facts['h3LongVideoFps'], step / facts['h3LongVideoFps'])
+        assert board_seconds(3, has_video) == (first + 2 * step) / facts['h3LongVideoFps']
+        assert facts['h3LongVideoRowLimit'][kind] == board_row_limit(has_video)
+    assert (board_row_limit(False), board_row_limit(True)) == (28, 70)
 
 
 def test_a_board_lays_out_one_row_per_hop(layout):

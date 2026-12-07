@@ -13,6 +13,7 @@ import { Suspense, useCallback, useEffect, useRef, useState, type CSSProperties 
 import type { AssistantModelSelection } from "../../backend/chat.ts";
 import { createNode, type CanvasNode } from "../model.ts";
 import { NodeVersionHistory } from "../NodeVersionHistory";
+import { boardMemberOf, boardRowOf } from "../longVideoBoard.ts";
 
 import openDirectorLogoAnimation from "../../assets/open_director_logo_anim.gif";
 import { request as apiRequest, errorMessage, json as apiJson } from "../../backend/api.ts";
@@ -489,7 +490,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
   const groupPipelineActive = groupPipelineStatus === "queued" || groupPipelineStatus === "running" || groupPipelineStatus === "pausing";
   const groupPipelinePaused = groupPipelineStatus === "paused";
   const groupPipelineCanRetry = groupPipelineStatus === "failed" || groupPipelineStatus === "cancelled";
-  const runPrimaryAction = single?.type === "group"
+  const runPrimaryAction = single?.type === "group" && !single.longVideo
     ? groupPipelinePaused && selectedGroupPipeline
       ? () => void controlPipeline(selectedGroupPipeline.executionId, "resume")
       : () => runWorkflow(single.id, "reuse")
@@ -1309,6 +1310,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
           projectId={doc.id}
           itemId={versionHistory.itemId}
           kind={doc.nodes.find((node) => node.id === versionHistory.itemId)?.data.kind}
+          longVideoBoard={Boolean(boardMemberOf(doc, versionHistory.itemId))}
           readOnly={readOnly}
           anchor={versionHistory.anchor}
           preparation={versionHistory.preparation}
@@ -1714,9 +1716,9 @@ export function WorkspaceView({ rt, editingState, editSession }: {
               ? () => void controlPipeline(selectedGroupPipeline.executionId, "pause") : undefined}
             onCancelPipeline={selectedGroupPipeline && (groupPipelineActive || groupPipelinePaused)
               ? () => void controlPipeline(selectedGroupPipeline.executionId, "cancel") : undefined}
-            onRetryPipeline={selectedGroupPipeline && groupPipelineCanRetry
+            onRetryPipeline={selectedGroupPipeline && groupPipelineCanRetry && !single.longVideo
               ? () => void controlPipeline(selectedGroupPipeline.executionId, "retry") : undefined}
-            onForceRerunPipeline={single.type === "group" && !groupPipelineActive
+            onForceRerunPipeline={single.type === "group" && !single.longVideo && !groupPipelineActive
               ? () => runWorkflow(single.id, "force_all") : undefined}
             onOpenPipelineDrawer={selectedGroupPipeline
               ? () => setPipelineDrawerOpen((open) => !open) : undefined}
@@ -2117,7 +2119,8 @@ export function WorkspaceView({ rt, editingState, editSession }: {
                     patch: { data: patch },
                   })
                 }
-                onRun={() => prepareGeneration(composerNode.id)}
+                onRun={(options) => prepareGeneration(composerNode.id, options)}
+                longVideoRow={boardRowOf(doc, composerNode.id)}
                 onCancel={() => {
                   cancelServiceRuns(composerNode.id);
                 }}

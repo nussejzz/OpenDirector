@@ -128,7 +128,7 @@ A row's run button offers two scopes; the arrow next to it lists both:
   - **Seam not checked**: the result has no seam check, for example one recovered after a restart.
 - A board node's version history names each version's revision, scope and seams and marks the version the current final video uses. Only that version can be applied: single-hop edits cannot be undone yet. Other versions can be previewed, compared and exported.
 - The service must save each hop's latents to disk. Without them a service restart ends hop-only and onward regeneration for existing boards, and the video has to be generated again from the final node. When a hop edit cannot run, the row and the final node both say why, such as missing latents, an onward run that did not finish, a busy service or a service without hop edits.
-- A board's video nodes cannot run as a pipeline. Regenerate a row from its hop node, and select only the image nodes to generate the sheet and keyframes as a pipeline.
+- A board's video nodes cannot run as a pipeline, so a board or row group, or a group that holds one, offers no pipeline run. Regenerate a row from its hop node, and generate the character sheet and storyboard images on their own nodes. An agent can still generate them together with a `selection`-scope `pipeline.start` that holds only the image nodes.
 
 ## Execution and recovery
 

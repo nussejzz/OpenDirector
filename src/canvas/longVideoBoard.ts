@@ -62,6 +62,21 @@ export function boardMemberOf(document: CanvasDocument, nodeId: string) {
   return { boardId: board.id, finalId: finals[0]!.id, hop: parent === board ? null : parent.longVideo.hop ?? null, rows };
 }
 
+/** Whether a group's pipeline would reach a board's video node: a board, a row, or a group holding one. */
+export function containsBoardVideo(document: CanvasDocument, groupId: string) {
+  const nodes = new Map(document.nodes.map((node) => [node.id, node]));
+  if (nodes.get(groupId)?.longVideo) return true;
+  const inside = (node: CanvasNode) => {
+    const seen = new Set<string>();
+    for (let id = node.parentId; id && !seen.has(id); id = nodes.get(id)?.parentId) {
+      if (id === groupId) return true;
+      seen.add(id);
+    }
+    return false;
+  };
+  return document.nodes.some((node) => generationVideo(node) && inside(node) && boardMemberOf(document, node.id));
+}
+
 /** The row a hop video node regenerates, or null when the node is not a board row's hop. */
 export function boardRowOf(document: CanvasDocument, nodeId: string): LongVideoRow | null {
   const member = boardMemberOf(document, nodeId);

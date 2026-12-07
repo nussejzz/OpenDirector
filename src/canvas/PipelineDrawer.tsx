@@ -32,6 +32,7 @@ export function PipelineDrawer({
   titleForItem,
   busy = false,
   onControl,
+  canRetry: retryAllowed = true,
   onForceRerun,
   onFocusNode,
   onClose,
@@ -40,6 +41,8 @@ export function PipelineDrawer({
   titleForItem: (itemId: string) => string;
   busy?: boolean;
   onControl: (action: PipelineControlAction) => void;
+  /** False when retrying would run a step the pipeline may not run, such as a long-video board's video node. */
+  canRetry?: boolean;
   onForceRerun?: () => void;
   onFocusNode: (itemId: string) => void;
   onClose: () => void;
@@ -47,7 +50,7 @@ export function PipelineDrawer({
   const t = useT();
   const isActive = execution.status === "queued" || execution.status === "running" || execution.status === "pausing";
   const isPaused = execution.status === "paused";
-  const canRetry = execution.status === "failed" || execution.status === "cancelled" || isPaused;
+  const canRetry = retryAllowed && (execution.status === "failed" || execution.status === "cancelled" || isPaused);
 
   const counts = {
     succeeded: execution.steps.filter((s) => s.status === "succeeded").length,

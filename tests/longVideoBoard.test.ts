@@ -9,6 +9,7 @@ import {
   boardRowOf,
   boardSeconds,
   boardVersionAction,
+  containsBoardVideo,
   hopScopes,
   longVideoMarker,
   seamBadges,
@@ -73,6 +74,22 @@ test("a row offers this hop only by default except on the first row and on a boa
   assert.deepEqual(hopScopes({ hop: 2, rows: 3, hasVideo: false }), { primary: "hop", hop: "enabled" });
   assert.deepEqual(hopScopes({ hop: 0, rows: 1, hasVideo: false }), { primary: "hop", hop: "enabled" });
   assert.deepEqual(hopScopes({ hop: 1, rows: 3, hasVideo: true }), { primary: "onward", hop: "disabled" });
+});
+
+test("a pipeline is not offered on a group that holds a board's video nodes", () => {
+  const { document, group, final, hops } = board(2);
+  const wrapper = createNode("group");
+  group.parentId = wrapper.id;
+  const plain = createNode("group");
+  const image = { ...createNode("image"), parentId: plain.id };
+  const loose = { ...generation(createNode("video")), parentId: plain.id };
+  const empty = { ...createNode("group"), longVideo: { role: "board" as const } };
+  document.nodes.unshift(wrapper);
+  document.nodes.push(plain, image, loose, empty);
+  for (const id of [wrapper.id, group.id, hops[0]!.row.id, hops[1]!.row.id, empty.id])
+    assert.equal(containsBoardVideo(document, id), true, id);
+  assert.equal(containsBoardVideo(document, plain.id), false);
+  assert.equal(Boolean(boardMemberOf(document, final.id)), true);
 });
 
 test("a row copied without its board is a plain group; a copied board keeps its rows", () => {

@@ -515,7 +515,7 @@ async def edit(status, payload, path='/api/jobs/od_x/regen', codes=None):
     (409, {'code': 'busy'}, 'h3_hop_edit_busy', 'input', '正在生成'),
     (404, {'code': 'not_found'}, 'h3_hop_edit_not_found', 'input', '没有这条任务'),
     (409, {'code': 'server_error'}, 'h3_hop_edit_server_error', 'provider', '没能完成'),
-    (409, {'code': 'something_new'}, 'h3_hop_edit_something_new', 'input', '没能完成'),
+    (409, {'code': 'something_new'}, 'h3_hop_edit_something_new', 'provider', '没能完成'),
 ])
 async def test_a_refused_hop_edit_names_its_cause(status, error, code, category, text):
     with pytest.raises(GenerationError) as raised:
@@ -533,6 +533,45 @@ async def test_a_hop_edit_the_service_cannot_explain_is_a_protocol_failure(statu
     with pytest.raises(GenerationError) as raised:
         await edit(status, payload)
     assert raised.value.details.category == 'submission_unknown' and raised.value.details.providerCode is None
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('status, payload', [(405, b'Method Not Allowed'), (404, {'detail': 'Not Found'})])
+async def test_a_service_without_regen_does_not_support_a_hop_edit(status, payload):
+    with pytest.raises(GenerationError) as raised:
+        await edit(status, payload)
+    details = raised.value.details
+    assert (details.providerCode, details.category, details.httpStatus, details.providerStatus) == (
+        'h3_hop_edit_regen_unsupported', 'input', status, 'failed')
+    with pytest.raises(GenerationError) as raised:
+        await edit(status, payload, '/api/jobs/od_x/reroll', {'not_found'})
+    assert raised.value.details.providerCode is None
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('later', [False, True])
+@pytest.mark.parametrize('error, code, category, text', [
+    ({'code': 'latents_missing', 'which': 'parent'}, 'h3_hop_edit_latents_missing_parent', 'input', '上一跳的 latent'),
+    ({'code': 'latents_missing'}, 'h3_hop_edit_latents_missing_server', 'input', '重启过'),
+    ({'code': 'inconsistent'}, 'h3_hop_edit_inconsistent', 'input', '后面几跳还是旧内容'),
+    ({'code': 'inconsistent', 'hop': 2}, 'h3_hop_edit_inconsistent', 'input', '第 3 行之后'),
+    ({'code': 'interrupted'}, 'h3_hop_edit_interrupted', 'provider', '没能完成'),
+])
+async def test_a_row_names_the_hop_edit_failure_the_service_recorded(error, code, category, text, later):
+    rerolls = [{'key': 'a' * 32, 'revision': 2, 'hop': 1, 'until': 1, 'mode': 'regen', 'error': {**error, 'message': 'failed'}}]
+    job = {'id': 'od_x', 'status': 'failed', 'revision': 2, 'rerolls': rerolls,
+           'hops': [{'i': 0, 'done': {'1': 0}}, {'i': 1, 'done': {'1': 0}}, {'i': 2, 'done': {'1': 0}}]}
+    if later:
+        rerolls.append({'key': 'b' * 32, 'revision': 3, 'hop': 1, 'until': 1, 'mode': 'regen'})
+        job.update(status='running', revision=3)
+    adapter = H3LongVideoGeneration(None, httpx.MockTransport(lambda request: httpx.Response(200, json=job)))
+    task = {'projectId': 'p', 'externalTaskId': 'od_x.r2.h1',
+            'parameters': {'hop': {'job': 'od_x', 'index': 1, 'key': 'a' * 32, 'lead': 'l', 'scope': 'hop'}}}
+    with pytest.raises(GenerationError) as raised:
+        await adapter._follow(CONFIG, task, None)
+    details = raised.value.details
+    assert (details.providerCode, details.category, details.stage, details.providerStatus) == (code, category, 'poll', 'failed')
+    assert text in details.message and ('第' in details.message) == ('hop' in error)
 
 
 @pytest.mark.anyio

@@ -12,6 +12,7 @@ import pytest
 from opendirector.application.creation_canvas import asset_ref, current_asset
 from opendirector.application.creation_generation import CreationGeneration
 from opendirector.application.creation_history import CreationHistory
+from opendirector.application.creation_node_versions import blocking_version_jobs
 from opendirector.application.creation_pipeline import PipelineExecutor
 from opendirector.application.creation_tool_assets import CreationToolAssets
 from opendirector.domain.creation.commands import parse_command
@@ -799,6 +800,7 @@ async def test_undoing_an_adoption_on_a_board_keeps_the_version_its_final_video_
     (None, dict(code='latents_missing', which='parent', message='no latents'), 'h3_hop_edit_latents_missing_parent', '上一跳的 latent'),
     ((409, dict(code='inconsistent', hop=3, message='hop 3 is not part of a finished chain')), None, 'h3_hop_edit_inconsistent', '第 4 行'),
     ((404, dict(code='not_found', message='no such job')), None, 'h3_hop_edit_not_found', '没有这条任务'),
+    ((405, dict(message='Method Not Allowed')), None, 'h3_hop_edit_regen_unsupported', '暂不支持只重做这一跳'),
 ])
 async def test_a_hop_edit_failure_names_its_cause_on_the_final_node_and_the_row(board, clip, refuse, fail, code, text):
     (projects, pid, session), runner, _, _ = board
@@ -814,5 +816,6 @@ async def test_a_hop_edit_failure_names_its_cause_on_the_final_node_and_the_row(
             assert job.errorDetails.category == 'input' and text in job.errorDetails.message
             assert not job.resumeAllowed and '没有提交成功' not in job.errorDetails.message
         assert (lead.externalTaskId is None) == (refuse is not None)
+        assert not blocking_version_jobs(snapshot, final) and not blocking_version_jobs(snapshot, hops[1])
     finally:
         await runner.close()

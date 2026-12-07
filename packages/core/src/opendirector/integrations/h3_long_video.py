@@ -42,12 +42,13 @@ JOB_IMAGES = 200
 FOLLOW_GRACE_SECONDS = 1800
 EDIT_CODE = re.compile(r'[a-z][a-z_]{0,59}')
 LATENTS = ('tail', 'parent', 'server')
+REFUSALS = {'latents_missing', 'regen_unsupported', 'geometry', 'inconsistent', 'neighbour_unfinished', 'busy', 'not_found'}
 SEAM_STATUS = {'match', 'mismatch', 'review'}
 HOP_EDIT_ZH = {
     'h3_hop_edit_latents_missing_tail': '服务端已经没有下一跳的 latent，无法只重做这一跳。',
     'h3_hop_edit_latents_missing_parent': '服务端已经没有上一跳的 latent，只重做这一跳和往后重做都做不了。',
     'h3_hop_edit_latents_missing_server': '长视频服务重启过且没有开启 latent 落盘，这条长视频已经不能续写。',
-    'h3_hop_edit_regen_unsupported': '这一行暂不支持只重做这一跳（首行需要服务端支持，带参考视频的板暂不支持）。',
+    'h3_hop_edit_regen_unsupported': '这一行暂不支持只重做这一跳（长视频服务版本较旧、首行需要服务端支持，或带参考视频的板暂不支持）。',
     'h3_hop_edit_geometry': '这条长视频的跳长度与服务端记录不一致。',
     'h3_hop_edit_inconsistent': '上一次往后重做没有完成，第 {hop} 行之后还是旧内容。',
     'h3_hop_edit_neighbour_unfinished': '相邻的跳还没有生成完成。',
@@ -67,6 +68,7 @@ HOP_EDIT_SUGGESTION_ZH = {
     'h3_hop_edit_not_found': '请从成片节点重新生成。',
     'other': '请查看服务日志后重试。',
 }
+INCONSISTENT_LATER_ZH = ('上一次往后重做没有完成，后面几跳还是旧内容。', '请先在没完成的那一行选"从这一跳往后全部重做"。')
 
 
 def _inputs_error(message):
@@ -78,14 +80,21 @@ def _board_error(message, status=422):
 
 
 def hop_edit_failure(code, *, which=None, hop=None, http_status=409, stage='submit'):
-    """A hop edit the service refused or could not finish, named by its code for both languages."""
-    provider_code = f'h3_hop_edit_{code}' + (f'_{which}' if code == 'latents_missing' and which in LATENTS else '')
+    """A hop edit the service refused or could not finish, named by its code for both languages.
+
+    Missing latents the service names no owner for count as the server's; an unfinished chain
+    without ``hop`` names no row.
+    """
+    provider_code = f'h3_hop_edit_{code}' + (f'_{which if which in LATENTS else "server"}' if code == 'latents_missing' else '')
+    message = HOP_EDIT_ZH.get(provider_code, HOP_EDIT_ZH['other'])
+    suggestion = HOP_EDIT_SUGGESTION_ZH.get(provider_code, HOP_EDIT_SUGGESTION_ZH['other'])
+    if hop is None and code == 'inconsistent':
+        message, suggestion = INCONSISTENT_LATER_ZH
     row = (hop or 0) + 1
     return GenerationError(GenerationFailure(
-        category='provider' if code == 'server_error' else 'input', stage=stage, httpStatus=http_status,
-        providerCode=provider_code, providerStatus='failed',
-        message=HOP_EDIT_ZH.get(provider_code, HOP_EDIT_ZH['other']).format(hop=row),
-        suggestion=HOP_EDIT_SUGGESTION_ZH.get(provider_code, HOP_EDIT_SUGGESTION_ZH['other']).format(hop=row)), status=409)
+        category='input' if code in REFUSALS else 'provider', stage=stage, httpStatus=http_status,
+        providerCode=provider_code, providerStatus='failed', message=message.format(hop=row),
+        suggestion=suggestion.format(hop=row)), status=409)
 
 
 def _count(value):
@@ -325,10 +334,15 @@ class H3LongVideoGeneration(VolcengineGeneration):
         return value
 
     async def _edit(self, client, config, path, body, stage, *, codes=None):
-        """POST a hop edit. A 404 or 409 the service explains with a code (any, or one of ``codes``) is a hop-edit failure."""
+        """POST a hop edit. A 404 or 409 the service explains with a code (any, or one of ``codes``) is a hop-edit failure.
+
+        A regen the service has no route for is one it does not support.
+        """
         secrets = (config.get('apiKey', ''),)
         async with client.stream('POST', self._base(config) + path, headers=auth_headers(config), json=body) as response:
             status = response.status_code
+            if status == 405 and codes is None:
+                raise hop_edit_failure('regen_unsupported', hop=body['hop'], http_status=status, stage=stage)
             if status in {404, 409}:
                 data = bytearray()
                 async for chunk in response.aiter_bytes():
@@ -345,9 +359,10 @@ class H3LongVideoGeneration(VolcengineGeneration):
                     hop = error.get('hop', body['hop'])
                     if not _count(hop):
                         raise protocol_failure(stage)
-                    raise hop_edit_failure(code, which=error.get('which') or ('server' if code == 'latents_missing' else None),
-                                           hop=hop, http_status=status, stage=stage)
+                    raise hop_edit_failure(code, which=error.get('which'), hop=hop, http_status=status, stage=stage)
                 if codes is None:
+                    if status == 404 and code is None:
+                        raise hop_edit_failure('regen_unsupported', hop=body['hop'], http_status=status, stage=stage)
                     raise protocol_failure(stage)
                 raise provider_failure(value, stage=stage, headers=response.headers, http_status=status, secrets=secrets)
             if status == 400 and codes is None:
@@ -387,14 +402,15 @@ class H3LongVideoGeneration(VolcengineGeneration):
         return attempt_id(base, self._revision(value.get('revision'), stage, least=2))
 
     @staticmethod
-    def _edit_failure(job, key, hop):
+    def _edit_failure(job, key):
         """The failure the service recorded for the hop edit a key submitted, unless it was cancelled."""
         record = next((item for item in job.get('rerolls') or [] if isinstance(item, dict) and key and item.get('key') == key), None)
         error = record.get('error') if record else None
         code = error.get('code') if isinstance(error, dict) else None
         if not isinstance(code, str) or not EDIT_CODE.fullmatch(code) or code == 'cancelled':
             return None
-        return hop_edit_failure(code, which=error.get('which'), hop=hop, http_status=200, stage='poll')
+        return hop_edit_failure(code, which=error.get('which'), hop=error['hop'] if _count(error.get('hop')) else None,
+                                http_status=200, stage='poll')
 
     async def generate(self, config, task, submitted, *, result_ready=None):
         params = task['parameters']
@@ -446,7 +462,7 @@ class H3LongVideoGeneration(VolcengineGeneration):
                         stage = 'download'
                         return await self.resume_result(config, 'mp4', url)
                     if status in {'failed', 'cancelled'}:
-                        failure = self._edit_failure(job, board['key'], board['fromHop']) if board and status == 'failed' else None
+                        failure = self._edit_failure(job, board['key']) if board and status == 'failed' else None
                         if failure is not None:
                             raise failure
                         raise provider_failure({'status': status, 'id': external_id}, stage=stage, http_status=200,
@@ -517,13 +533,13 @@ class H3LongVideoGeneration(VolcengineGeneration):
                         task['providerFacts'] = {'h3LongVideo': self._hop_facts(task, job, revision, index, attempt)}
                         stage = 'download'
                         return 'mp4', await self._hop_clip(client, config, suffix, index, attempt)
-                    failure = self._edit_failure(job, key, index) if current == revision and job.get('status') == 'failed' else None
-                    if failure is not None:
-                        raise failure
-                    if current > revision or job.get('status') in {'failed', 'cancelled'}:
-                        raise provider_failure({'status': job.get('status') if current == revision else 'failed', 'id': base},
-                                               stage=stage, http_status=200, secrets=(config.get('apiKey', ''),),
-                                               expected_task_id=base)
+                    status = job.get('status') if current == revision else 'failed'
+                    if status in {'failed', 'cancelled'}:
+                        failure = self._edit_failure(job, key) if status == 'failed' else None
+                        if failure is not None:
+                            raise failure
+                        raise provider_failure({'status': status, 'id': base}, stage=stage, http_status=200,
+                                               secrets=(config.get('apiKey', ''),), expected_task_id=base)
                     await asyncio.sleep(self.poll_interval)
         except httpx.TimeoutException:
             raise transport_failure(stage, timeout=True) from None

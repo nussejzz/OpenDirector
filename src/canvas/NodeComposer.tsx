@@ -89,8 +89,10 @@ import {
 } from "./frameReferences.ts";
 import { composerReferenceVisibility } from "./composerReferenceVisibility.ts";
 import {
+  hopNotes,
   hopScopes,
   hopSeconds,
+  runOptions,
   type LongVideoRow,
   type LongVideoRunOptions,
   type LongVideoScope,
@@ -520,15 +522,13 @@ export function NodeComposer({
         : [];
   const hasDurationPicker = !longVideoRow && (supportsControl || durationValues.length > 0);
   const scopes = longVideoRow ? hopScopes(longVideoRow) : null;
+  const notes = longVideoRow ? hopNotes(longVideoRow) : null;
   const hopLength = longVideoRow ? hopSeconds(longVideoRow.hasVideo) : null;
   const fixedLength = hopLength && t("generation.longVideo.fixedLength", {
     first: +hopLength.first.toFixed(3),
     step: +hopLength.step.toFixed(3),
   });
-  const runScope = (scope: LongVideoScope) =>
-    onRun(scope === "hop"
-      ? { longVideoScope: "hop", longVideoSeed: keepSeed ? "keep" : "new" }
-      : { longVideoScope: "onward" });
+  const runScope = (scope: LongVideoScope) => onRun(runOptions(scope, keepSeed));
   const runPrimary = () => (scopes ? runScope(scopes.primary) : onRun());
   const videoModes = [
     ["reference", t("generation.mode.reference")],
@@ -1611,7 +1611,7 @@ export function NodeComposer({
           runButton
         )}
       </div>
-      {panel === "longVideo" && scopes && (
+      {panel === "longVideo" && scopes && notes && (
         <ComposerPopover
           {...popoverProps}
           className="cw-long-video-popover"
@@ -1630,7 +1630,7 @@ export function NodeComposer({
           >
             <strong>{t("generation.longVideo.runHop")}</strong>
             <small id="cw-long-video-hop-hint">
-              {t(scopes.hop === "disabled" ? "generation.longVideo.hopDisabledVideo" : "generation.longVideo.hopHint")}
+              {t(notes.hint)}
             </small>
             {scopes.hop === "first" && <small>{t("generation.longVideo.hopFirstRow")}</small>}
           </button>
@@ -1655,7 +1655,7 @@ export function NodeComposer({
               onChange={(event) => setKeepSeed(event.target.checked)}
             />
           </label>
-          <p className="cw-long-video-note">{t("generation.longVideo.dialogueHint")}</p>
+          {notes.joinsNext && <p className="cw-long-video-note">{t("generation.longVideo.dialogueHint")}</p>}
         </ComposerPopover>
       )}
       {panel === "duration" && mode === "video" && (

@@ -425,6 +425,8 @@ export const generation = {
   "generation.longVideo.scopes": "Choose what to regenerate",
   "generation.longVideo.keepSeed": "Keep the seed",
   "generation.longVideo.hopHint": "The hops before and after stay as they are. This hop's last second is locked to the start of the next hop, so a large change may blend in briefly before the end.",
+  "generation.longVideo.hopHintLast": "The hops before it stay as they are. There is no next hop, so this is the same as regenerating onward.",
+  "generation.longVideo.hopHintSingle": "This is the board's only hop, so this is the same as regenerating onward.",
   "generation.longVideo.hopDisabledVideo": "Boards with a reference video cannot regenerate a single hop yet.",
   "generation.longVideo.hopFirstRow": "The first row needs service support; if it is missing, the run fails right away.",
   "generation.longVideo.onwardHint": "This hop and every later hop are generated again.",

@@ -117,6 +117,7 @@ A row's run button offers two scopes; the arrow next to it lists both:
 | A middle row | This hop only | Locks the start and the end |
 | The last row | This hop only | Locks the start; the same as onward |
 | The first row | From this hop onward | Locks the end only. It needs a service that supports it; otherwise it fails right away |
+| The only row of a one-row board | From this hop onward | Locks nothing; the same as onward |
 | A row of a board with a reference video | From this hop onward | Not available yet |
 
 - A hop edit can change the row's video prompt (action, camera and lines), the images connected to its hop node and the seed: a new one by default, or the hop's current one with **Keep the seed**. It cannot change a hop's length or add or remove rows.

@@ -10,8 +10,10 @@ import {
   boardSeconds,
   boardVersionAction,
   containsBoardVideo,
+  hopNotes,
   hopScopes,
   longVideoMarker,
+  runOptions,
   seamBadges,
   seamStatusFor,
   versionSeams,
@@ -96,12 +98,30 @@ test("a final node's video references count pinned clips and subjects as the boa
   assert.equal(boardRowOf(document, hops[1]!.video.id, { canvasItems: [], editorDocuments: [], references: [] } as unknown as ProjectSnapshot)?.hasVideo, true);
 });
 
-test("a row offers this hop only by default except on the first row and on a board with a reference video", () => {
+test("a row offers this hop only by default except on the first row, a one-row board and a board with a reference video", () => {
   assert.deepEqual(hopScopes({ hop: 0, rows: 3, hasVideo: false }), { primary: "onward", hop: "first" });
   assert.deepEqual(hopScopes({ hop: 1, rows: 3, hasVideo: false }), { primary: "hop", hop: "enabled" });
   assert.deepEqual(hopScopes({ hop: 2, rows: 3, hasVideo: false }), { primary: "hop", hop: "enabled" });
-  assert.deepEqual(hopScopes({ hop: 0, rows: 1, hasVideo: false }), { primary: "hop", hop: "enabled" });
+  assert.deepEqual(hopScopes({ hop: 0, rows: 1, hasVideo: false }), { primary: "onward", hop: "enabled" });
   assert.deepEqual(hopScopes({ hop: 1, rows: 3, hasVideo: true }), { primary: "onward", hop: "disabled" });
+  assert.deepEqual(hopScopes({ hop: 0, rows: 1, hasVideo: true }), { primary: "onward", hop: "disabled" });
+});
+
+test("a row's hints say what this hop only keeps and whether the end joins a next hop", () => {
+  assert.deepEqual(hopNotes({ hop: 0, rows: 3, hasVideo: false }), { hint: "generation.longVideo.hopHint", joinsNext: true });
+  assert.deepEqual(hopNotes({ hop: 1, rows: 3, hasVideo: false }), { hint: "generation.longVideo.hopHint", joinsNext: true });
+  assert.deepEqual(hopNotes({ hop: 2, rows: 3, hasVideo: false }), { hint: "generation.longVideo.hopHintLast", joinsNext: false });
+  assert.deepEqual(hopNotes({ hop: 0, rows: 1, hasVideo: false }), { hint: "generation.longVideo.hopHintSingle", joinsNext: false });
+  assert.deepEqual(hopNotes({ hop: 1, rows: 3, hasVideo: true }), { hint: "generation.longVideo.hopDisabledVideo", joinsNext: true });
+});
+
+test("a row's scope submits its regeneration scope, and the seed choice only with this hop only", () => {
+  assert.deepEqual(runOptions("hop", false), { longVideoScope: "hop", longVideoSeed: "new" });
+  assert.deepEqual(runOptions("hop", true), { longVideoScope: "hop", longVideoSeed: "keep" });
+  assert.deepEqual(runOptions("onward", true), { longVideoScope: "onward" });
+  assert.deepEqual(runOptions(hopScopes({ hop: 1, rows: 3, hasVideo: false }).primary, false),
+    { longVideoScope: "hop", longVideoSeed: "new" });
+  assert.deepEqual(runOptions(hopScopes({ hop: 0, rows: 3, hasVideo: false }).primary, true), { longVideoScope: "onward" });
 });
 
 test("a pipeline is not offered on a group that holds a board's video nodes", () => {

@@ -4,6 +4,7 @@ import { RULE_FACTS } from "../contracts/ruleFacts.generated.ts";
 import { displayedAssetId } from "../backend/creationClient.ts";
 import { incomingReferenceNodes } from "./generationReferenceContent.ts";
 import type { CanvasDocument, CanvasNode } from "./model.ts";
+import type { MessageKey } from "../i18n/types.ts";
 
 export type LongVideoMarker = NonNullable<CanvasNode["longVideo"]>;
 export type LongVideoScope = "hop" | "onward";
@@ -107,8 +108,27 @@ export function boardRowOf(document: CanvasDocument, nodeId: string, snapshot?: 
 /** Which scope a row's run button starts and whether "this hop only" is offered. */
 export function hopScopes(row: Pick<LongVideoRow, "hop" | "rows" | "hasVideo">): HopScopes {
   if (row.hasVideo) return { primary: "onward", hop: "disabled" };
-  if (row.hop === 0 && row.rows >= 2) return { primary: "onward", hop: "first" };
+  if (row.rows === 1) return { primary: "onward", hop: "enabled" };
+  if (row.hop === 0) return { primary: "onward", hop: "first" };
   return { primary: "hop", hop: "enabled" };
+}
+
+/** What "this hop only" keeps on a row, and whether the row's end joins a next hop. */
+export function hopNotes(row: Pick<LongVideoRow, "hop" | "rows" | "hasVideo">): { hint: MessageKey; joinsNext: boolean } {
+  const joinsNext = row.hop + 1 < row.rows;
+  const hint: MessageKey = row.hasVideo
+    ? "generation.longVideo.hopDisabledVideo"
+    : row.rows === 1
+      ? "generation.longVideo.hopHintSingle"
+      : joinsNext
+        ? "generation.longVideo.hopHint"
+        : "generation.longVideo.hopHintLast";
+  return { hint, joinsNext };
+}
+
+/** The submission a row's scope starts; the seed choice applies to this hop only. */
+export function runOptions(scope: LongVideoScope, keepSeed: boolean): LongVideoRunOptions {
+  return scope === "hop" ? { longVideoScope: "hop", longVideoSeed: keepSeed ? "keep" : "new" } : { longVideoScope: "onward" };
 }
 
 export function hopFrames(hasVideo: boolean): readonly [number, number] {

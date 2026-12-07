@@ -371,6 +371,8 @@ export const generation = {
   "generation.longVideo.scopes": "选择重做范围",
   "generation.longVideo.keepSeed": "保留随机种子",
   "generation.longVideo.hopHint": "前后两跳不变；本跳最后约 1 秒锁定为下一跳的开头，内容差异大时结尾前可能有短暂渐变。",
+  "generation.longVideo.hopHintLast": "前面各跳不变；没有下一跳，等同于往后重做。",
+  "generation.longVideo.hopHintSingle": "板上只有这一跳，等同于往后重做。",
   "generation.longVideo.hopDisabledVideo": "带参考视频的板暂不支持只重做这一跳。",
   "generation.longVideo.hopFirstRow": "首行需要服务端支持；不支持时会立即报错。",
   "generation.longVideo.onwardHint": "这一跳和之后每一跳都会重新生成。",

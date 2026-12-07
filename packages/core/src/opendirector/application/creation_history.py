@@ -5,6 +5,7 @@ from uuid import UUID, uuid5
 from pydantic import Field
 
 from opendirector.application.creation_canvas import CreationCanvas, current_asset, resolve_reference, visible_item_ids, validate_frame_reference_limit
+from opendirector.application.long_video_board import check_board_adoption
 from opendirector.domain.creation.base import Contract, digest
 from opendirector.domain.creation.project import ProjectSnapshot, asset_references
 from opendirector.domain.creation.validation import ContractError
@@ -254,11 +255,27 @@ class CreationHistory:
                             raise ContractError('revision_conflict', '相关字段已被后续编辑修改，未覆盖新内容。', UUID(key))
                         put(actual, path, restore)
             self._validate_editor_locks(before, data)
-            return self._revisions(before, data)
+            after = self._revisions(before, data)
+            self._check_board_versions(before, after)
+            return after
         uses_video_history = command.type == 'canvas.exportVersion' or (
             command.type == 'canvas.applyVersion' and command.payload.asset.kind == 'video')
         history = 'facts' if uses_video_history else True
         return self.projects.commit(command, apply, session=session, source=source, with_history=history)
+
+    @staticmethod
+    def _check_board_versions(before, after):
+        """Undo and redo may show on a long-video board node only the version its final video uses, as applying one may."""
+        boards = {item.id for item in after.canvasItems if getattr(item, 'longVideo', None)}
+        previous = {item.id: item for item in before.canvasItems}
+        for item in after.canvasItems:
+            if item.kind != 'video' or item.parentId not in boards:
+                continue
+            asset, old = current_asset(after, item), previous.get(item.id)
+            if getattr(asset, 'id', None) == getattr(old and current_asset(before, old), 'id', None):
+                continue
+            result = next((value for value in after.results if asset and value.asset.assetId == asset.id), None)
+            check_board_adoption(after, item, next((job for job in after.jobs if result and job.id == result.jobId), None))
 
     @staticmethod
     def _validate_editor_locks(before, data):

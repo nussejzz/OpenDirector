@@ -9,7 +9,7 @@ import httpx
 from PIL import Image
 import pytest
 
-from opendirector.application.creation_canvas import asset_ref
+from opendirector.application.creation_canvas import asset_ref, current_asset
 from opendirector.application.creation_generation import CreationGeneration
 from opendirector.application.creation_history import CreationHistory
 from opendirector.application.creation_pipeline import PipelineExecutor
@@ -723,6 +723,42 @@ async def test_a_board_node_applies_only_the_version_its_final_video_uses(long_b
         assert select(project, hops[1], candidate).status == 'applied'
         spec = next(spec for spec in projects.snapshot(pid).generationSpecs if spec.id == hops[1].binding.objectRef.id)
         assert spec.currentResultId == candidate.id
+    finally:
+        await runner.close()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('adopt', ['select', 'apply'])
+async def test_undoing_an_adoption_on_a_board_keeps_the_version_its_final_video_uses(long_board, clip, adopt):
+    project, runner, _, _ = long_board
+    projects, pid, session = project
+    serve(runner, Service(clip))
+    try:
+        _, final, hops = nodes(projects, pid)
+        await ran(runner, projects, pid, session, final)
+        receipt = runner.prepare(submit(projects, pid, hops[1], longVideoScope='hop'), session=session)
+        assert receipt.status == 'accepted'
+        set_prompt(project, final, '按分镜行逐跳生成整条长视频。')
+        set_prompt(project, hops[1], '[Shot 1] 镜头推近 <Picture 1> 中的摊主擦汗。')
+        for job_id in receipt.jobIds:
+            await runner.recover(str(pid), str(job_id))
+        await settled(runner)
+        snapshot = projects.snapshot(pid)
+        assets = {asset.id: asset for asset in snapshot.assets}
+        for item, job in ((hops[1], row_jobs(snapshot, hops[1])[-1]), (final, leads(snapshot)[-1])):
+            candidate = next(result for result in snapshot.results if result.jobId == job.id)
+            assert current_asset(projects.snapshot(pid), item).id != candidate.asset.assetId
+            adopted = (select(project, item, candidate) if adopt == 'select'
+                       else apply_version(project, item, assets[candidate.asset.assetId]))
+            assert adopted.status == 'applied'
+            undo = send(projects, pid, 'history.undo', session=session, versions=everything(projects.snapshot(pid)),
+                        targetCommandId=adopted.commandId)
+            assert undo.status == 'rejected' and undo.issues[0].code == 'h3_long_video_version'
+            assert current_asset(projects.snapshot(pid), item).id == candidate.asset.assetId
+        history = CreationHistory(projects)
+        for item in (final, *hops):
+            listed = history.node_versions(pid, item.id)
+            assert next(row for row in listed['versions'] if row['asset'].id == listed['currentAssetId'])['longVideo']['inFinal']
     finally:
         await runner.close()
 

@@ -174,6 +174,5 @@ export function versionSeams(version: LongVideoVersion): { side: "head" | "tail"
   if (version.hop === null) return [{ side: "all", state: seamStatusFor(null, facts).status }];
   const state = (value: unknown): SeamState => value && typeof value === "object" &&
     CHECKED.has((value as { status?: string }).status ?? "") ? (value as { status: SeamState }).status : "unchecked";
-  if (!("head" in facts) && !("tail" in facts)) return [{ side: "all", state: "unchecked" }];
   return (["head", "tail"] as const).flatMap((side) => facts[side] ? [{ side, state: state(facts[side]) }] : []);
 }

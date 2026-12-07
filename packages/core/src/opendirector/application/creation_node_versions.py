@@ -10,7 +10,7 @@ from opendirector.application.creation_canvas import (
     CreationCanvas, asset_ref, current_asset, prompt_projection, resolve_reference, resolved_inputs,
 )
 from opendirector.application.long_video_board import (
-    board_member, board_version_in_final, check_board_adoption, job_revision,
+    board_member, board_version_in_final, check_board_adoption, job_revision, version_seams,
 )
 from opendirector.domain.creation.generation import FollowingReference, validate_generation
 from opendirector.domain.creation.canvas import VideoCanvasItem, media_card_size
@@ -126,9 +126,8 @@ def long_video_version(snapshot, member, job):
     if job is None or not ({'board', 'hop'} & set(job.adapterParameters)):
         return None
     params = job.adapterParameters
-    seams = job.technicalCheck.facts.get('h3LongVideo') if job.technicalCheck else None
     return dict(revision=job_revision(job), scope=run_scope(params), hop=params['hop']['index'] if 'hop' in params else None,
-                seams=seams, inFinal=member is not None and board_version_in_final(snapshot, member, job))
+                seams=version_seams(snapshot, job), inFinal=member is not None and board_version_in_final(snapshot, member, job))
 
 
 def node_versions(projects, project_id, item_id, *, assets):

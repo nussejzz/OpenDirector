@@ -179,6 +179,22 @@ def _long_video_facts(job):
     return facts if isinstance(facts, dict) else {}
 
 
+def version_seams(snapshot, job):
+    """A board job's seam facts; a row that finished before its revision was spliced reads that run's lead."""
+    facts = _long_video_facts(job)
+    hop = job.adapterParameters.get('hop')
+    if not isinstance(hop, dict) or 'head' in facts or 'tail' in facts:
+        return facts or None
+    lead = _long_video_facts(next((value for value in snapshot.jobs if str(value.id) == hop.get('lead')), None))
+    seams, lock = lead.get('seams'), lead.get('tailLock')
+    if not isinstance(seams, list) or facts.get('revision') is None or lead.get('revision') != facts['revision']:
+        return facts or None
+    index = hop['index']
+    return {**facts, 'head': next((seam for seam in seams if seam.get('hop') == index), None),
+            'tail': next((seam for seam in seams if seam.get('hop') == index + 1), None),
+            'tailLock': lock if isinstance(lock, dict) and lock.get('hop') == index else None}
+
+
 def board_version_in_final(snapshot, member, job):
     """Whether a job's result is the version the board's current final video uses.
 

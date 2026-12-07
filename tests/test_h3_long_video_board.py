@@ -3,6 +3,7 @@ import asyncio
 from io import BytesIO
 import json
 import re
+from types import SimpleNamespace
 from typing import get_args
 from uuid import uuid4
 
@@ -15,6 +16,7 @@ from opendirector.application.creation_generation import CreationGeneration
 from opendirector.application.creation_history import CreationHistory
 from opendirector.application.creation_node_versions import blocking_version_jobs
 from opendirector.application.creation_pipeline import PipelineExecutor
+from opendirector.application.long_video_board import version_seams
 from opendirector.application.creation_tool_assets import CreationToolAssets
 from opendirector.domain.creation.commands import LongVideoBoardCreate, parse_command
 from opendirector.domain.creation.index import object_index
@@ -730,6 +732,28 @@ async def test_versions_say_which_run_made_them_and_what_the_final_video_uses(lo
         assert history.node_versions(pid, hops[1].id)['versions'][0]['longVideo']['seams']['try'] == 1
     finally:
         await runner.close()
+
+
+def test_a_row_finished_before_its_splice_takes_its_seams_from_that_run_s_lead():
+    seams = [dict(hop=1, status='match'), dict(hop=2, status='review')]
+    lead = SimpleNamespace(id=uuid4(), adapterParameters={'board': {}}, technicalCheck=SimpleNamespace(
+        facts={'h3LongVideo': dict(revision=3, scope='onward', hop=1, tries=[0, 1, 1], seams=seams, tailLock=dict(hop=1, identical=True))}))
+
+    def row(index, revision=3, **facts):
+        return SimpleNamespace(id=uuid4(), adapterParameters={'hop': dict(index=index, lead=str(lead.id))}, technicalCheck=SimpleNamespace(
+            facts={'h3LongVideo': dict(revision=revision, scope='onward', hop=index, **facts)}))
+
+    snapshot = SimpleNamespace(jobs=[lead])
+    assert version_seams(snapshot, row(1, **{'try': 1})) == dict(revision=3, scope='onward', hop=1, **{'try': 1},
+                                                                 head=seams[0], tail=seams[1], tailLock=dict(hop=1, identical=True))
+    assert version_seams(snapshot, row(2, **{'try': 1})) == dict(revision=3, scope='onward', hop=2, **{'try': 1},
+                                                                 head=seams[1], tail=None, tailLock=None)
+    spliced = row(1, **{'try': 1, 'head': None, 'tail': None})
+    assert version_seams(snapshot, spliced) == facts(spliced)
+    assert version_seams(snapshot, row(1, 2)) == dict(revision=2, scope='onward', hop=1)
+    assert version_seams(SimpleNamespace(jobs=[]), row(1)) == dict(revision=3, scope='onward', hop=1)
+    assert version_seams(snapshot, SimpleNamespace(adapterParameters={'hop': dict(index=1, lead=str(lead.id))}, technicalCheck=None)) is None
+    assert version_seams(snapshot, lead) == facts(lead)
 
 
 @pytest.mark.anyio

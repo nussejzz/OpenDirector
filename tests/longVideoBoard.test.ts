@@ -104,8 +104,8 @@ test("a version names its run and the seams it recorded", () => {
     [{ side: "head", state: "match" }, { side: "tail", state: "review" }]);
   assert.deepEqual(versionSeams({ ...row, hop: 0, seams: { head: null, tail: seam(1, "match") } }),
     [{ side: "tail", state: "match" }]);
-  assert.deepEqual(versionSeams({ ...row, seams: { revision: 3, try: 2 } }), [{ side: "all", state: "unchecked" }]);
-  assert.deepEqual(versionSeams({ ...row, seams: null }), [{ side: "all", state: "unchecked" }]);
+  assert.deepEqual(versionSeams({ ...row, seams: { revision: 3, try: 2 } }), []);
+  assert.deepEqual(versionSeams({ ...row, seams: null }), []);
   assert.deepEqual(versionSeams({ ...row, hop: null, seams: { seams: [seam(1, "match"), seam(2, "mismatch")] } }),
     [{ side: "all", state: "mismatch" }]);
 });

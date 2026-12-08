@@ -33,6 +33,12 @@
       "note": "Requires creation_server.py --http-generation-fixture. A board created from the canvas menu, generated through the real H3 long-video adapter against a loopback service; a row regenerates this hop only by button and keyboard, then onward from its menu, and both languages show the row choices and board versions."
     },
     {
+      "file": "long_video_t2va_board.mjs",
+      "httpGenerationFixture": true,
+      "lanes": ["extendedHttpFixture"],
+      "note": "Requires creation_server.py --http-generation-fixture. A text-only long-video board (t2va-long) created from the canvas menu with a seed, generated through the real H3 long-video adapter against a loopback service that receives no images; a row regenerates this hop only, then onward, the final node's seed is edited in its composer, and the dialog's workflow choice is checked in Chinese."
+    },
+    {
       "file": "video_review_regressions.mjs",
       "httpGenerationFixture": true,
       "lanes": [

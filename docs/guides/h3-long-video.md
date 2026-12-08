@@ -2,25 +2,47 @@
 
 [中文](h3-long-video.zh-CN.md)
 
-The H3 long-video continuation service is a self-hosted orchestration service. It runs in front of a vLLM-Omni MiniMax-H3 Ref2VA server and turns one storyboard into a chain of Ref2VA hops.
+The H3 long-video continuation service is a self-hosted orchestration service. It runs in front of a vLLM-Omni MiniMax-H3 server and turns one storyboard into a chain of continuation hops.
 
 - The first hop is a plain request. Every later hop continues from the cached latents of the hop before it and pins the overlapping frames.
 - When all hops are done, the service cuts the hops at bit-identical overlap frames, encodes once, and serves one MP4.
 
 OpenDirector submits one job, polls it by its job ID, and downloads the final video the service delivers.
 
+## Two workflows
+
+The same API comes as two services, each deployed on its own and configured as its own model:
+
+| | Full reference (`ref2va-long`) | Text only (`t2va-long`) |
+|---|---|---|
+| Service | Runs in front of an H3 Ref2VA server | Runs in front of an H3 text-to-video (t2va) server |
+| Also needs | The H3-Image service, for storyboard images and the character sheet | Nothing else |
+| References | Images, 1 reference video and 3 audio clips; each board row connects its own storyboard images | No image, video or audio; a connected text node joins the prompt |
+| Hop length | Images only: 277 / 255 frames; with a reference video: 124 / 102 frames | 277 / 255 frames |
+| Board rows | Up to 28 with images only, 70 with a reference video | Up to 28 |
+| Aspect ratio | Auto, 16:9, 9:16, 1:1, 4:3, 3:4, 21:9 | 16:9, 9:16, 1:1; auto means 16:9 |
+| Prompt | Plain text, `segments`, or a timed storyboard that restyles a reference video | Plain text or `segments` |
+| Built-in skill | `h3-long-video-storyboard` | `h3-long-video-t2va-storyboard` |
+
+Both models take 5 to 300 seconds, and hop edits, seam badges, version rules and the pipeline limits are the same for both.
+
 ## Setup
 
-In **Settings → Model access → Video → Add service**, choose **H3 long-video continuation API** in the **vLLM-Omni compatible** group:
+In **Settings → Model access → Video → Add service**, choose from the **vLLM-Omni compatible** group:
+
+- Full reference: **H3 long-video continuation API**, model `ref2va-long`. Board storyboard images also need an image model: **vLLM-Omni image API**, model `MiniMaxAI/MiniMax-H3-Image`.
+- Text only: **H3 text-only long-video API**, model `t2va-long`.
+
+Each long-video service has its own address; the other settings are the same:
 
 - Address: an address the machine running this app can reach. If the service listens on loopback only, open an SSH tunnel first, for example `ssh -N -L 7860:127.0.0.1:7860 <host>`, and enter `http://127.0.0.1:7860`.
 - Network connection mode: choose **Direct (no proxy)** for a local tunnel.
 - Authentication: select **No key required**.
-- Model: `ref2va-long`. The model list is built in, so fetching models sends no request to the service.
+- The model list is built in, so fetching models sends no request to the service.
 
 ## Generation
 
-Create a video node, select the model, and use reference mode.
+Create a video node, select a long-video model, and use reference mode. The text-only model takes no media references, so reference mode generates from text alone.
 
 - **References**: at least one image or video.
   - Up to 9 PNG, JPEG, or WebP images, 1 video, and 3 audio clips.
@@ -28,10 +50,11 @@ Create a video node, select the model, and use reference mode.
   - The service cuts a slice of the reference video and audio for each hop; every image goes to every hop unchanged.
   - References in the prompt render as H3 tags: `<Picture n>`, `<Video 1>`, `<Audio n>`, where a video's own soundtrack is `<Audio 1>`. A reference that is not placed in the prompt is named at the end of the prompt as "name: tag".
 - **Duration**: 5 to 300 seconds, fractions allowed; the default is 30. The service aligns frames to 17n+5, so the video can run slightly longer than the chosen duration.
-- **Aspect ratio**: auto, 16:9, 9:16, 1:1, 4:3, 3:4, or 21:9. With auto, the service decides from the references.
+- **Aspect ratio**: full reference takes auto, 16:9, 9:16, 1:1, 4:3, 3:4, or 21:9; with auto, the service decides from the references. Text only takes 16:9, 9:16 or 1:1; with nothing to decide from, auto is sent as 16:9.
 - **Resolution**: fixed at 768P.
-- **Seed**: each accepted job draws a new seed and keeps it. On the service, hop k actually uses `seed + 10007·k`.
-- **Seed and aspect ratio can also come from the storyboard request**: see "Service request form" below.
+- **Seed**: with **Seed** in the parameters panel left empty, each accepted job draws a new seed and keeps it; with a seed, every run starts from it. On the service, hop k actually uses `seed + 10007·k`.
+- **Seed and aspect ratio can also come from the storyboard request**: see "Service request form" below. The request's values take precedence over the node's.
+- **References for the text-only model**: no image, video or audio; a media reference is refused. A text node's content is appended to the prompt.
 
 ### Prompt formats
 
@@ -60,7 +83,7 @@ The service gives each hop exactly one prompt, and the way the prompt is written
 - The second form is the **service request form**: what the service's own page submits. Its `seed` (an integer below 1073741824) and `aspect_ratio` replace the node's settings, so pasting a known request reproduces it. Without them, the node's settings apply.
 - The segment durations set the total length, and the duration control is not used. `opening` applies to the first hop only.
 - The JSON must be valid: write line breaks inside strings as `\n` and double quotes as `\"`. Text that looks like a storyboard but does not parse is rejected instead of being sent to every hop as text. JSON whose `type` is anything else and that has no `segments`, `storyboard` or `scenes` key, such as an H3-style structured prompt, is still sent unchanged as plain text.
-- The timed storyboard of the text-to-video service (top-level `subjects` and `music`, scenes without `summary`) is a different format and does not work here; rewrite it as `segments`.
+- The timed storyboard of the text-to-video service (top-level `subjects` and `music`, scenes without `summary`) is a different format and does not work here; rewrite it as `segments`. The text-only model does not take a timed `storyboard` either.
 
 ### Hop-aligned segment durations
 
@@ -68,24 +91,36 @@ The service hands each hop the segment that overlaps most of the hop's new foota
 
 | References | Hop 0 | Every later hop |
 |---|---|---|
-| Images only | 277 frames = `11.541666666666666` s | 255 frames = `10.625` s |
+| Images only, or the text-only model | 277 frames = `11.541666666666666` s | 255 frames = `10.625` s |
 | With a reference video | 124 frames = `5.166666666666667` s | 102 frames = `4.25` s |
 
-With images only, n segments last `(277 + 255·(n − 1)) / 24` seconds: 3 segments are about 32.8 s, 5 about 54.0 s, and 6 about 64.7 s. An image-only total of 14.3 seconds or less is one request; lengths of about 14.4–15.1 seconds cannot run on the service and are rejected when the job is submitted.
+With images only or the text-only model, n segments last `(277 + 255·(n − 1)) / 24` seconds: 3 segments are about 32.8 s, 5 about 54.0 s, and 6 about 64.7 s.
 
-Each segment prompt is a complete H3 Ref2VA prompt whose times start at `00:00.000`. Restate the style, setting, lighting, characters' looks and the prop layout in every segment. From the second segment on, `[Shot 1]` first continues the previous segment's last shot, and the first cut comes after `00:01.000`, because about 0.9 seconds at the start of each hop are carried over from the hop before.
+- A full-reference image-only total of 14.3 seconds or less is one request; lengths of about 14.4–15.1 seconds cannot run on the service and are rejected when the job is submitted.
+- The text-only model sends up to 362 frames (about 15 s) as one request without a seam. A longer video is a 277-frame hop followed by hops of 255 new frames, trimmed to the chosen length.
+
+Each segment prompt is a complete H3 prompt whose times start at `00:00.000`. Restate the style, setting, lighting, characters' looks and the prop layout in every segment. From the second segment on, `[Shot 1]` first continues the previous segment's last shot, and the first cut comes after `00:01.000`, because about 0.9 seconds at the start of each hop are carried over from the hop before. Full reference uses the six Ref2VA sections; text only uses the text-to-video structure (`integrated_multimodal_description`, `overall_soundscape`, `non_diegetic_music`) with no reference tags such as `<Picture n>`. A text-only hop sees only its own prompt and the last 22 frames of the hop before it, so people and props keep their look only when every segment describes them.
 
 ### Getting correct storyboards from the agent and prompt optimization
 
-The built-in skill `h3-long-video-storyboard` states all of these rules. The agent uses it when writing a prompt for this model, and **Optimize prompt** on a node that uses this model loads it together with the H3 official-structure skill, so the result is a `segments` storyboard JSON.
+The built-in skills `h3-long-video-storyboard` (full reference) and `h3-long-video-t2va-storyboard` (text only) state the rules for each model. The agent uses the matching one when writing a prompt for that model, and **Optimize prompt** on a node that uses the model loads it together with the H3 official-structure skill, so the result is a `segments` storyboard JSON.
 
 Long image-only chains drift from hop to hop: measured saturation drops about 17% by 60 seconds and about 47% by 180 seconds. For a film longer than about one minute, use several video nodes of up to about 60 seconds, each starting from the reference images, and join them on the timeline.
 
-The request also fixes these settings: references are sliced per hop (`slice_ref`), and a hop that shows an unexpected hard cut is re-rolled automatically (`auto_reroll`). `break_cuts` is `storyboard` for a timed storyboard, `auto` when there is a reference video, and `off` otherwise.
+The request also fixes these settings: references are sliced per hop (`slice_ref`), and a hop that shows an unexpected hard cut is re-rolled automatically (`auto_reroll`). `break_cuts` is `storyboard` for a timed storyboard, `auto` when there is a reference video, and `off` otherwise. A text-only request carries no files, so the same fields are sent as an ordinary form.
 
 ## Long-video boards
 
-To review a video hop by hop, give each shot its own storyboard images, or change one hop only, use a board instead of one JSON prompt. **New long-video board** in the canvas menu, or the `longVideo.createBoard` command that the agent can run directly, creates a board group. The dialog takes the title, the long-video and image models, the aspect ratio, one video prompt and an optional image prompt per row, and an optional character sheet prompt; the video and audio nodes selected on the canvas become the final node's references. It shows the total length and the row limit as rows are added.
+To review a video hop by hop, give each shot its own storyboard images, or change one hop only, use a board instead of one JSON prompt. **New long-video board** in the canvas menu, or the `longVideo.createBoard` command that the agent can run directly, creates a board group.
+
+The dialog starts with the **workflow**:
+
+- **Full reference**: a `ref2va-long` model. It takes the title, the long-video and image models, the aspect ratio, one video prompt and an optional image prompt per row, and an optional character sheet prompt; the video and audio nodes selected on the canvas become the final node's references.
+- **Text only**: a `t2va-long` model. It takes the title, the long-video model, the aspect ratio (16:9, 9:16 or 1:1) and one video prompt per row. There is no image model, image prompt or character sheet, and references selected on the canvas are not used.
+
+Both workflows take an optional **seed**, a whole number from 0 to 1073741823. It is set on the final node, and every later run of the whole video from the final node starts from it; leave it empty for a new seed each run. It can be changed or cleared later in the final node's parameters panel. The dialog shows the total length and the row limit as rows are added. In the command, the model of `videoModelConfigId` sets the workflow: a text-only board refuses `imagePrompt`, `characterPrompt` and `referenceItemIds`.
+
+A full-reference board is laid out like this:
 
 - At the top is the **final-video node**. Connect the reference video and audio to it. Generating it runs the whole video from the first hop, and the spliced video lands on it.
 - Below it, **each row is one hop**. From left to right a row holds:
@@ -97,13 +132,15 @@ The board can also take a character sheet prompt (`characterPrompt`). It adds a 
 
 The row count sets the length, and each row lasts one hop (see the table above). A board holds at most 28 image-only rows, or 70 rows with a reference video, about 5 minutes. In a row's prompt, `<Picture n>` is the n-th image connected to that row's video node, numbered from 1 in every row. With a reference video, `<Video 1>` is the hop's slice of it.
 
+A text-only board is simpler: the final node is at the top, and each row holds only the hop's **video node**, whose prompt is the hop's video prompt. There is no image-prompt card or storyboard image. The final node and every row take text references only. A text-only board holds at most 28 rows, and its hops have the image-only lengths.
+
 How generation works:
 
 - Generating the final node accepts a lead job and one job per row together. As soon as the service finishes a hop, its clip lands on that row's video node; you do not wait for the whole video.
-- To change hop k, edit row k's image prompt, storyboard images or video prompt, then generate row k's video node, either for this hop only or from this hop onward (see below). Every regeneration is kept as a new version of the node.
+- To change hop k, edit row k's video prompt (and, on a full-reference board, its image prompt or storyboard images), then generate row k's video node, either for this hop only or from this hop onward (see below). Every regeneration is kept as a new version of the node.
 - After adding or removing rows, or changing the reference video, generate the whole video again from the final node. A row cannot be regenerated while the whole video is still running.
 
-A board needs these service endpoints: a client-chosen job ID, images per segment, adding images to an existing job, a hop re-roll with an idempotency key that can also change prompts and images, the try each revision kept for every hop, and a preview of each hop. Regenerating one hop also needs `POST /api/jobs/{id}/regen` and the seams the service checked for each revision.
+A board needs these service endpoints: a client-chosen job ID, images per segment, adding images to an existing job, a hop re-roll with an idempotency key that can also change prompts and images, the try each revision kept for every hop, and a preview of each hop. Regenerating one hop also needs `POST /api/jobs/{id}/regen` and the seams the service checked for each revision. A text-only service uses the same endpoints, but its segments, re-rolls and regens carry no images, and images are never added to its jobs.
 
 ### Regenerating one hop
 
@@ -120,7 +157,7 @@ A row's run button offers two scopes; the arrow next to it lists both:
 | The only row of a one-row board | From this hop onward | Locks nothing; the same as onward |
 | A row of a board with a reference video | From this hop onward | Not available yet |
 
-- A hop edit can change the row's video prompt (action, camera and lines), the images connected to its hop node and the seed: a new one by default, or the hop's current one with **Keep the seed**. It cannot change a hop's length or add or remove rows.
+- A hop edit can change the row's video prompt (action, camera and lines), the images connected to its hop node (full-reference boards only) and the seed: a new one by default, or the hop's current one with **Keep the seed**. It cannot change a hop's length or add or remove rows. Rows of a text-only board follow the image-only rows in the table above.
 - Finish a hop's lines about a second before it ends: the locked ending, sound included, comes from the next hop. End each hop's prompt in the state the next hop starts from. When the new content differs a lot from the locked ending, about 6 frames before the lock-in point can blend into it.
 - Badges on the final node and the hop nodes describe the seams of the current final video:
   - **Seam frames match**: the overlapping frames are identical and the sound in the overlap is aligned. A locked end matches by construction, so this does not mean the seam cannot be seen.
@@ -153,6 +190,6 @@ Protocol tests use mocked HTTP and real image and video bytes:
 node --test tests/providerPresets.test.ts tests/longVideoBoard.test.ts
 ```
 
-The browser workflow `tests/browser/long_video_hop_edit.mjs` runs on `creation_server.py --http-generation-fixture` and Vite (see the [validation guide](../development/validation.md)). It creates a board from the canvas menu and drives the real adapter against a loopback stand-in for the service: one whole run, two hop-only edits of the middle row by button and by keyboard, then an onward run.
+The browser workflows `tests/browser/long_video_hop_edit.mjs` and `tests/browser/long_video_t2va_board.mjs` run on `creation_server.py --http-generation-fixture` and Vite (see the [validation guide](../development/validation.md)). The first creates a full-reference board from the canvas menu and drives the real adapter against a loopback stand-in for the service: one whole run, two hop-only edits of the middle row by button and by keyboard, then an onward run. The second creates a text-only board with a seed the same way and checks that the job, the hop-only edit and the onward run the service receives carry no images.
 
 These tests do not prove that a real service is available, that it keeps the seams, or how an edited hop looks.

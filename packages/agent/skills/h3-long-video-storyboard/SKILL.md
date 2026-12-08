@@ -23,11 +23,17 @@ receives exactly one prompt. The node prompt decides which prompt each hop gets:
 
 When the user wants storyboard images per shot, wants to review the video hop by
 hop, or will edit and regenerate single hops, lay the story out as a board
-instead of one JSON prompt. Run `longVideo.createBoard` with one row per hop. The
+instead of one JSON prompt. Run `longVideo.createBoard` with `videoModelConfigId`
+set to a `ref2va-long` configuration and one row per hop: this is the full
+reference workflow, with H3-Image keyframes and an optional reference video and
+audio. A `t2va-long` configuration makes a text-only board instead, whose rows
+hold only their hop video nodes; follow h3-long-video-t2va-storyboard for it. The
 row count sets the length and every row has its hop's length (table below): at
 most 28 image-only rows, or 70 with a reference video (about 5 minutes).
 `referenceItemIds` lists the canvas reference video and audio nodes for the final
-node; pictures belong to rows, never to the final node.
+node; pictures belong to rows, never to the final node. `seed` fixes the final
+node's seed for every new run of the whole video; omit it for a new seed each
+run.
 
 ### Pictures: one character sheet, chained keyframes
 

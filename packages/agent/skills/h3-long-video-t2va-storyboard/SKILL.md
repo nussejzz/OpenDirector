@@ -23,7 +23,7 @@ The node prompt decides which prompt each hop gets:
 The full-reference model `ref2va-long` is a separate service with its own skill,
 h3-long-video-storyboard.
 
-## Lengths and canvas
+## Lengths, canvas and seed
 
 | Hop | Frames | Seconds |
 | --- | --- | --- |
@@ -37,6 +37,9 @@ h3-long-video-storyboard.
   longer one is the 277-frame hop followed by 255-frame hops, and the service
   trims the result to the requested length. The total is 5–300 seconds.
 - The canvas is 16:9, 9:16 or 1:1. Automatic means 16:9.
+- Hop k uses `seed + 10007·k`. A seed fixed on the node (or a board's final
+  node) makes every new run start from it; without one each run draws a new
+  seed.
 
 ## Output format
 
@@ -110,6 +113,39 @@ non_diegetic_music: N/A
   human hands. Pre-place tools, have it work "alone, with only its own paws",
   and prefer tipping or pushing with both paws. A person "side-on in profile,
   facing" someone talks to them rather than to the camera.
+
+## Text-only long-video boards
+
+To review the video hop by hop or edit single hops, lay the story out as a board
+instead of one JSON prompt: run `longVideo.createBoard` with
+`videoModelConfigId` set to a `t2va-long` configuration and one row per hop. The
+model makes it a text-only board:
+
+- Each row holds only its hop video node; `rows[].videoPrompt` is that hop's
+  prompt in the structure above, as plain text, never JSON.
+- Give no `imagePrompt`, `characterPrompt` or `referenceItemIds`: they belong to
+  `ref2va-long` boards and are rejected here. `imageModelConfigId` is not used.
+- `aspectRatio` is `16:9`, `9:16` or `1:1`. Set `seed` to fix the final node's
+  seed; omit it for a new seed on every run.
+- A board has at most 28 rows (about 5 minutes) and every row has its hop's
+  length from the table above.
+
+Generate the final node to run every row; each hop's clip lands on its row's hop
+node as soon as the service finishes it, and the spliced video lands on the
+final node. To change hop k, edit row k's video prompt, then run
+`generation.submit` on row k's hop node with `longVideoScope: "hop"`: only hop k
+is regenerated, locked to the end of hop k-1 and to the start of hop k+1, and
+the final video is spliced again. Add `longVideoSeed: "keep"` to reuse the hop's
+seed. Use `longVideoScope: "onward"` (the default) when every later hop should
+follow the change. The first row and a one-row board default to onward; hop-only
+on the first row needs service support and otherwise fails right away.
+`expectedVersions` must carry the spec's `generation_spec` and the hop node's
+`canvas_item` revisions; the CLI fills in only the spec, so pass
+`--expected-version canvas_item:<hop node id>:<revision>`. A board node can
+apply only the version its final video uses. Adding or removing rows needs a new
+run from the final node. Do not run a row group, the board or a selection
+holding its video nodes with `pipeline.start`: it is refused
+(`h3_long_video_pipeline`).
 
 ## Prompt optimization output
 

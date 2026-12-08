@@ -695,3 +695,4 @@ def test_the_text_only_skill_is_bundled_and_named_by_the_h3_skill():
     assert text.startswith(f'---\nname: {name}\n') and '11.541666666666666' in text and 'integrated_multimodal_description' in text
     assert '<Picture 1>' not in text and SKILL_COMPANIONS[name] == ('h3-official-prompt-optimization',) and name in BOARD_SKILLS
     assert name in (builtin_skills() / 'h3-prompt-optimization' / 'SKILL.md').read_text(encoding='utf-8')
+    assert name in (builtin_skills() / 'h3-long-video-storyboard' / 'SKILL.md').read_text(encoding='utf-8')

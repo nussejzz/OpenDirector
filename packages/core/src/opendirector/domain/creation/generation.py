@@ -11,6 +11,7 @@ from opendirector.domain.minimax_models import MINIMAX_MODELS
 from opendirector.domain.image_presets import PRESETS
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.generation import GenerationFailure, ResultCheck
+from opendirector.domain.h3_long_video import H3_LONG_VIDEO_PROFILES
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.rule_facts import (
     CONTROL_VIDEO_SECONDS, FASTH3_MEDIA_REFERENCE_LIMIT, FRAME_IMAGE_LIMIT, KEYFRAME_FPS, keyframe_frame, LONG_VIDEO_SECONDS_MAX, LYRICS_MAX_LENGTH, MAX_REFERENCES,
@@ -652,7 +653,7 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
         maximum = rules.referenceMediaSeconds if rules.referenceMediaSeconds is not None else REFERENCE_MEDIA_SECONDS
         if any(value is None or value < minimum or value <= 0 for value in seconds) or sum(seconds) > maximum:
             label = '视频' if kind == 'video' else '音频'
-            if rules.profile == 'h3-long-video':
+            if rules.profile in H3_LONG_VIDEO_PROFILES.values():
                 raise ProjectError(f'H3 长视频续写的参考视频和音频每段至少 {minimum:g} 秒，同类素材总时长不超过 {maximum:g} 秒。',
                                    422, code='h3_long_video_inputs')
             if rules.referenceMediaSeconds is not None:
@@ -664,7 +665,8 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
         choices = rules.referenceImageResolutions if params.videoMode == 'reference' and 'image' in kinds and rules.referenceImageResolutions is not None else rules.outputResolutions
         if params.resolution not in choices:
             raise ValueError('当前参考模式不支持该输出分辨率。')
-    if params.durationSeconds is not None and params.durationSeconds > VIDEO_SECONDS_MAX and rules.profile != 'h3-long-video':
+    long_video = rules.profile in H3_LONG_VIDEO_PROFILES.values()
+    if params.durationSeconds is not None and params.durationSeconds > VIDEO_SECONDS_MAX and not long_video:
         raise ValueError(f'视频时长不能超过 {VIDEO_SECONDS_MAX} 秒。')
     caps = rules.videoCapabilities
     if caps and params.durationSeconds is not None and params.videoMode != 'control':

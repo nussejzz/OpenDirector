@@ -3,6 +3,7 @@ from email.parser import BytesParser
 from email.policy import HTTP
 from io import BytesIO
 import json
+from urllib.parse import parse_qs
 import subprocess
 from uuid import uuid4
 
@@ -101,7 +102,8 @@ def test_model_configuration_and_service_limits(tmp_path):
 @pytest.mark.anyio
 async def test_model_catalog_is_declared_without_a_request():
     models = await read_service_models(CONFIG, httpx.MockTransport(lambda _: pytest.fail('No catalog request expected')))
-    assert [m['id'] for m in models] == ['ref2va-long']
+    assert [m['id'] for m in models] == ['ref2va-long', 't2va-long']
+    assert [m['videoCapabilities']['outputs'][0]['durations'][0] for m in models] == [4, 5]
 
 
 def single(prompt):
@@ -584,3 +586,90 @@ async def test_a_hop_edit_reads_the_accepted_revision_and_a_reroll_maps_only_a_m
     with pytest.raises(GenerationError) as raised:
         await edit(409, {'error': {'code': 'busy', 'message': 'job is running'}}, '/api/jobs/od_x/reroll', {'not_found'})
     assert not (raised.value.details.providerCode or '').startswith('h3_hop_edit_') and raised.value.details.httpStatus == 409
+
+
+T2VA_CONFIG = {**CONFIG, 'modelId': 't2va-long'}
+
+
+def saved_t2va(configs):
+    return configs.save('video', BASE, 't2va-long', '', connection_type='self_hosted', protocol='h3_long_video')
+
+
+def test_the_text_only_model_takes_text_alone_on_three_canvases(tmp_path):
+    configs = ModelConfigs(tmp_path)
+    rules = saved_t2va(configs)['inputRules']
+    assert rules['profile'] == 'h3-long-video-t2va' and rules['videoModes'] == ['reference']
+    assert rules['allowedKinds'] == ['text'] and (rules['maxImages'], rules['maxVideos'], rules['maxAudios']) == (0, 0, 0)
+    assert rules['aspectRatios'] == ['16:9', '9:16', '1:1']
+    assert rules['outputResolutions'] == ['768P'] and rules['fractionalDuration']
+    # A text-only job is never shorter than its first hop's five seconds, so no stop reaches below it.
+    assert rules['videoCapabilities']['outputs'][0]['durations'] == [s for s in H3_LONG_VIDEO_DURATION_STOPS if s >= 5]
+    with pytest.raises(ProjectError) as error:
+        configs.save('video', BASE, 't2va-long', '', connection_type='self_hosted', protocol='h3_long_video',
+                     video_capabilities={'outputs': [{'resolution': '768P', 'durations': [4]}], 'defaultResolution': '768P',
+                                         'defaultDuration': 4})
+    assert error.value.code == 'h3_long_video_output'
+
+
+def test_text_only_parameters_pick_a_canvas_and_keep_the_single_request_lengths():
+    value = h3_long_video_parameters(T2VA_CONFIG, {'durationSeconds': 15.0}, '柴犬在夜市煮面', 9)
+    # A text-only job has no media to choose a canvas from; a 362-frame job is still one request.
+    assert value == dict(duration=15.0, aspect_ratio='16:9', resolution='768P', seed=9, storyboard_type='single')
+    assert h3_long_video_parameters(T2VA_CONFIG, {'aspectRatio': '9:16'}, '柴犬', 9)['aspect_ratio'] == '9:16'
+    for intent, prompt, code in [
+            ({'aspectRatio': '4:3'}, '柴犬', 'h3_long_video_output'),
+            ({'durationSeconds': 4.5}, '柴犬', 'h3_long_video_output'),
+            ({'videoMode': 'first_frame'}, '柴犬', 'h3_long_video_inputs'),
+            ({}, json.dumps({'type': 'storyboard', 'storyboard': REF2VA_TIMED}), 'h3_long_video_storyboard')]:
+        with pytest.raises(ProjectError) as error:
+            h3_long_video_parameters(T2VA_CONFIG, intent, prompt, 1)
+        assert error.value.code == code, intent
+
+
+def test_text_only_jobs_send_text_and_no_media(media):
+    project, store, assets = media
+    adapter = H3LongVideoGeneration(store)
+    note = CreationToolAssets(project[0]).import_file(str(project[1]), str(uuid4()), 'style.txt', '赛博朋克夜景'.encode(), project[2])
+    plain = adapter.prepare_inputs(str(project[1]), task(projectId=str(project[1]), prompt='柴犬在夜市煮面',
+                                                         referenceIds=[note['id']]), T2VA_CONFIG)
+    assert plain['profile'] == 'h3-long-video-t2va' and plain['files'] == [] and not plain['hasVideo']
+    # A text reference joins the prompt; nothing is uploaded.
+    assert plain['storyboard'] == {'type': 'single', 'prompt': '柴犬在夜市煮面\n赛博朋克夜景'}
+    assert [item['role'] for item in plain['references']] == ['text']
+    fields, files = adapter.form(task(parameters=dict(duration=30, aspect_ratio='16:9', seed=7)), plain)
+    assert files == [] and fields['aspect_ratio'] == '16:9' and fields['break_cuts'] == 'off'
+    for name in ('dog.png', 'dance.mp4'):
+        with pytest.raises(ProjectError) as error:
+            adapter.prepare_inputs(str(project[1]), task(projectId=str(project[1]), referenceIds=[assets[name]['id']]),
+                                   T2VA_CONFIG)
+        assert error.value.code == 'h3_long_video_inputs' and '纯文本' in str(error.value)
+
+
+@pytest.mark.anyio
+async def test_a_text_only_job_posts_a_form_without_files(tmp_path):
+    calls, ids = [], []
+    async def submitted(value): ids.append(value)
+    adapter = H3LongVideoGeneration(None, httpx.MockTransport(job_server(calls)), 0, (0,))
+    adapter.prepare_inputs = lambda project_id, value, config, **_: dict(
+        profile='h3-long-video-t2va', storyboard={'type': 'single', 'prompt': '柴犬'}, opening=None, files=[], references=[],
+        hasVideo=False)
+    value = task(parameters=dict(duration=15, aspect_ratio='1:1', seed=7))
+    assert await adapter.generate(T2VA_CONFIG, value, submitted) == ('mp4', b'spliced-video')
+    post = next(request for request in calls if request.method == 'POST')
+    # Without files the same fields travel as an ordinary form, which the service reads the same way.
+    assert post.headers['content-type'] == 'application/x-www-form-urlencoded'
+    fields = {name: value for name, (value,) in parse_qs(post.content.decode(), keep_blank_values=True).items()}
+    assert json.loads(fields.pop('storyboard')) == {'type': 'single', 'prompt': '柴犬'}
+    assert fields == {'duration': '15', 'seed': '7', 'aspect_ratio': '1:1', 'slice_ref': 'true', 'auto_reroll': 'true',
+                      'break_cuts': 'off'}
+    assert ids == ['1130_070000_abcdef']
+
+
+def test_the_text_only_skill_is_bundled_and_named_by_the_h3_skill():
+    from opendirector.application.prompt_optimization import BOARD_SKILLS, SKILL_COMPANIONS, SKILLS
+    from opendirector.installation import builtin_skills
+    name = SKILLS['h3-long-video-t2va']
+    text = (builtin_skills() / name / 'SKILL.md').read_text(encoding='utf-8')
+    assert text.startswith(f'---\nname: {name}\n') and '11.541666666666666' in text and 'integrated_multimodal_description' in text
+    assert '<Picture 1>' not in text and SKILL_COMPANIONS[name] == ('h3-official-prompt-optimization',) and name in BOARD_SKILLS
+    assert name in (builtin_skills() / 'h3-prompt-optimization' / 'SKILL.md').read_text(encoding='utf-8')

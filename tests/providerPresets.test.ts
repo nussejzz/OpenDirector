@@ -56,6 +56,33 @@ test("H3 long-video continuation is a self-hosted vLLM-Omni video preset in both
   } finally { setActiveLocale(previous); }
 });
 
+test("The text-only H3 long-video preset shares the protocol and is told apart by its model", () => {
+  const ref2va = PROVIDER_PRESETS.find((item) => item.id === "h3-long-video")!;
+  const t2va = PROVIDER_PRESETS.find((item) => item.id === "h3-long-video-t2va")!;
+  assert.ok(t2va);
+  assert.deepEqual(t2va.modelsByKind, { video: ["t2va-long"] });
+  assert.equal(t2va.protocol, ref2va.protocol);
+  assert.equal(t2va.connectionType, "self_hosted");
+  const previous = getActiveLocale();
+  try {
+    for (const [locale, name, label] of [
+      ["zh-CN", "H3 纯文本长视频接口", "纯文本长视频接口"],
+      ["en-US", "H3 text-only long-video API", "Text-only long-video API"],
+    ] as const) {
+      setActiveLocale(locale);
+      const option = providerOptions("video").find((item) => item.id === t2va.id);
+      assert.equal(option?.name, name);
+      assert.equal(option?.optionLabel, label);
+    }
+  } finally { setActiveLocale(previous); }
+  const saved = (modelId: string): ModelConfig => ({ ...t2va, id: `saved-${modelId}`, kind: "video", modelId,
+    url: "http://127.0.0.1:7863", inputRules: { profile: "h3-long-video-t2va", allowedKinds: ["text"], maxImages: 0,
+      maxVideos: 0, maxAudios: 0, videoModes: ["reference"] } });
+  assert.equal(providerPresetFor(saved("t2va-long")), t2va.id);
+  assert.equal(providerPresetFor(saved("ref2va-long")), ref2va.id);
+  assert.equal(providerPresetFor(saved("other-long")), ref2va.id);
+});
+
 test("OpenAI compatible remains first in the image provider dropdown", () => {
   assert.equal(providerOptions("image")[0]?.id, "custom");
 });

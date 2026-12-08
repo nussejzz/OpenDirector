@@ -236,7 +236,11 @@ def test_seedance_video_draft_uses_the_seedance_skill(tmp_path):
         assert h3 not in system
 
 
-def test_long_video_draft_uses_the_storyboard_skill_with_the_h3_structure(tmp_path):
+@pytest.mark.parametrize('model_id, profile, skill, heading', [
+    ('ref2va-long', 'h3-long-video', 'h3-long-video-storyboard', '# H3 long-video storyboard'),
+    ('t2va-long', 'h3-long-video-t2va', 'h3-long-video-t2va-storyboard', '# H3 text-only long-video storyboard'),
+])
+def test_long_video_draft_uses_the_storyboard_skill_with_the_h3_structure(tmp_path, model_id, profile, skill, heading):
     received = []
 
     def model(request):
@@ -247,7 +251,7 @@ def test_long_video_draft_uses_the_storyboard_skill_with_the_h3_structure(tmp_pa
     local = LocalProjects(tmp_path)
     configs = ModelConfigs(tmp_path)
     configs.save('agent', 'http://127.0.0.1:12345/v1', 'text-only', '', auth_mode='none')
-    video = configs.save('video', 'http://127.0.0.1:7860', 'ref2va-long', '', connection_type='self_hosted',
+    video = configs.save('video', 'http://127.0.0.1:7860', model_id, '', connection_type='self_hosted',
                          protocol='h3_long_video')
     project, node_id, spec_id = map(str, (uuid4() for _ in range(3)))
     root = f'/api/creation/projects/{project}'
@@ -270,11 +274,11 @@ def test_long_video_draft_uses_the_storyboard_skill_with_the_h3_structure(tmp_pa
         ]})
         response = c.post(root + f'/items/{node_id}/optimize-prompt', json={'prompt': '柴犬在夜市卖火鸡面，一分钟'})
         assert response.status_code == 200, response.text
-        assert response.json()['skill'] == SKILLS['h3-long-video'] == 'h3-long-video-storyboard'
+        assert response.json()['skill'] == SKILLS[profile] == skill
         system = received[0]['messages'][0]['content']
-        for name in ('h3-long-video-storyboard', 'h3-official-prompt-optimization'):
+        for name in (skill, 'h3-official-prompt-optimization'):
             assert (builtin_skills() / name / 'SKILL.md').read_text(encoding='utf-8') in system
-        assert system.index('# H3 long-video storyboard') < system.index('# H3 official-structure prompt optimization')
+        assert system.index(heading) < system.index('# H3 official-structure prompt optimization')
 
 
 @pytest.mark.merge

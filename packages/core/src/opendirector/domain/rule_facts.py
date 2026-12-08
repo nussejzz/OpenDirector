@@ -65,6 +65,8 @@ LONG_VIDEO_RATIOS = ('16:9', '9:16', '1:1', '4:3', '3:4', '21:9')
 LONG_VIDEO_HOP_FRAMES = {'image': (277, 255), 'video': (124, 102)}
 LONG_VIDEO_ROW_LIMIT = {kind: 1 + (LONG_VIDEO_SECONDS_MAX * LONG_VIDEO_FPS - first) // step
                         for kind, (first, step) in LONG_VIDEO_HOP_FRAMES.items()}
+# The text-only long-video model renders these canvases only; its hops have the image-only lengths.
+LONG_VIDEO_T2VA_RATIOS = ('16:9', '9:16', '1:1')
 # Identifiers sent to a speech adapter. Stored specs may also keep a Unicode
 # display name; that contract pattern is STORED_VOICE_PATTERN and is not a
 # JavaScript \\w check.

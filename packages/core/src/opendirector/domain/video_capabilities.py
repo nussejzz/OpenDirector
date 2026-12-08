@@ -10,7 +10,7 @@ from opendirector.domain.minimax_models import MINIMAX_MODELS, minimax_capabilit
 from opendirector.domain.kling_models import kling_capabilities
 from opendirector.domain.bigmodel_video import cogvideo_capabilities, validate_cogvideo_outputs
 from opendirector.domain.higgsfield import magi2_capabilities, validate_outputs as validate_magi2_outputs
-from opendirector.domain.h3_long_video import h3_long_video_capabilities, validate_h3_long_video_outputs
+from opendirector.domain.h3_long_video import H3_LONG_VIDEO_PROFILES, h3_long_video_capabilities, validate_h3_long_video_outputs
 
 VideoAdapter = Literal['auto', 'fasth3', 'fasth3_dual', 'minimax_h3', 'standard']
 # The contract admits the long-video service's range; declarations for any
@@ -79,7 +79,7 @@ def preset_capabilities(profile, model=''):
         return magi2_capabilities()
     if profile == 'bigmodel-cogvideox-3':
         return cogvideo_capabilities(model)
-    if profile == 'h3-long-video':
+    if profile in H3_LONG_VIDEO_PROFILES.values():
         return h3_long_video_capabilities(model)
     if profile == 'kling-official':
         return kling_capabilities(model)
@@ -116,13 +116,13 @@ def capability_fields(config, rules):
             capabilities = native
     if rules['profile'] == 'bigmodel-cogvideox-3':
         validate_cogvideo_outputs(capabilities)
-    if rules['profile'] == 'h3-long-video':
-        validate_h3_long_video_outputs(capabilities)
+    if rules['profile'] in H3_LONG_VIDEO_PROFILES.values():
+        validate_h3_long_video_outputs(capabilities, config['modelId'])
     if rules['profile'] == 'kling-official':
         validate_kling_outputs(capabilities, config['modelId'])
     if rules['profile'] == 'higgsfield-magi-2':
         validate_magi2_outputs(capabilities)
-    if rules['profile'] in {'vllm-omni-h3', 'fasth3-omni', 'h3-long-video'}:
+    if rules['profile'] in {'vllm-omni-h3', 'fasth3-omni', *H3_LONG_VIDEO_PROFILES.values()}:
         rules['fractionalDuration'] = True
     rules['videoCapabilities'] = capabilities
     rules['outputResolutions'] = [item['resolution'] for item in capabilities['outputs']] if capabilities else []

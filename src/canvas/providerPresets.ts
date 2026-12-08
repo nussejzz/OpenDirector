@@ -28,6 +28,7 @@ const EN_NAMES: Record<string, string> = {
   "vLLM-Omni 深度接口": "vLLM-Omni depth API",
   "vLLM-Omni 三维人体接口": "vLLM-Omni 3D body API",
   "H3 长视频续写接口": "H3 long-video continuation API",
+  "H3 纯文本长视频接口": "H3 text-only long-video API",
 };
 
 const EN_OPTION_LABELS: Record<string, string> = {
@@ -40,6 +41,7 @@ const EN_OPTION_LABELS: Record<string, string> = {
   深度接口: "Depth API",
   三维人体接口: "3D body API",
   长视频续写接口: "Long-video continuation API",
+  纯文本长视频接口: "Text-only long-video API",
 };
 
 const EN_GROUPS: Record<string, string> = {
@@ -364,6 +366,20 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     authMode: "none",
     modelsByKind: { video: ["ref2va-long"] },
   },
+  {
+    // The same orchestration in front of a text-to-video H3 server; it takes no media references.
+    id: "h3-long-video-t2va",
+    name: "H3 纯文本长视频接口",
+    group: "vLLM-Omni",
+    logoOrganization: "vllm-project",
+    optionLabel: "纯文本长视频接口",
+    kinds: ["video"],
+    url: "",
+    protocol: "h3_long_video",
+    connectionType: "self_hosted",
+    authMode: "none",
+    modelsByKind: { video: ["t2va-long"] },
+  },
 ];
 
 export function needsObjectStorage(
@@ -389,12 +405,16 @@ export function providerPresetFor(model: ModelConfig): string {
     candidates.find((preset) => preset.url.replace(/\/+$/, "") === url) ??
     candidates[0];
   if (explicit) return explicit.id;
-  const deployed = PROVIDER_PRESETS.find(
+  const deployable = PROVIDER_PRESETS.filter(
     (preset) =>
       preset.connectionType === "self_hosted" &&
       preset.protocol === model.protocol &&
       preset.kinds.includes(model.kind),
   );
+  // Presets sharing a protocol are told apart by the model each one offers.
+  const deployed =
+    deployable.find((preset) => preset.modelsByKind?.[model.kind]?.includes(model.modelId)) ??
+    deployable[0];
   if (deployed && model.connectionType === "self_hosted") return deployed.id;
   if (model.connectionType === "self_hosted") return "custom";
   return (

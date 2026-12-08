@@ -92,11 +92,16 @@ def _adapter_rules(config):
                      videoModes=['first_frame'], frameRoles=['first_frame', 'last_frame'], aspectRatios=[])
         return rules
     if kind == 'video' and config.get('protocol') == 'h3_long_video':
-        from .h3_long_video import H3_LONG_VIDEO_RATIOS, h3_long_video_capabilities
+        from .h3_long_video import H3_LONG_VIDEO_PROFILES, H3_LONG_VIDEO_RATIOS, h3_long_video_capabilities, long_video_ratios, text_only
         h3_long_video_capabilities(model)
+        if text_only(model):
+            # Text-to-video hops: text references join the prompt; the service takes no media.
+            rules.update(profile=H3_LONG_VIDEO_PROFILES[model], allowedKinds=['text'], maxImages=0, maxVideos=0, maxAudios=0,
+                         videoModes=['reference'], aspectRatios=list(long_video_ratios(model)))
+            return rules
         # The service cuts its one reference video (and each audio) into a slice
         # per hop and sends every image to every hop, so H3's Ref2VA limits hold per hop.
-        rules.update(profile='h3-long-video', allowedKinds=['text', 'image', 'video', 'audio'], maxImages=9,
+        rules.update(profile=H3_LONG_VIDEO_PROFILES[model], allowedKinds=['text', 'image', 'video', 'audio'], maxImages=9,
                      maxVideos=1, maxAudios=3, imageBytes=30 * 1024 * 1024, videoBytes=512 * 1024 * 1024,
                      requestBytes=768 * 1024 * 1024, referenceMediaMinSeconds=2, referenceMediaSeconds=300,
                      videoModes=['reference'], aspectRatios=list(H3_LONG_VIDEO_RATIOS))

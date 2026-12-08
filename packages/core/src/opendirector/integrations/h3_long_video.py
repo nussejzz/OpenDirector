@@ -1,9 +1,11 @@
 """Self-hosted H3 long-video continuation jobs.
 
-The service plans a chain of MiniMax-H3 Ref2VA hops from a storyboard, runs
-them one at a time, splices them once and serves the final MP4. OpenDirector
-submits one job, polls it by its durable ID and downloads that final file
-from the configured service only.
+The service plans a chain of MiniMax-H3 hops from a storyboard, runs them one
+at a time, splices them once and serves the final MP4. OpenDirector submits
+one job, polls it by its durable ID and downloads that final file from the
+configured service only. A Ref2VA service (``ref2va-long``) also receives the
+reference images, video and audio; a text-to-video service (``t2va-long``)
+receives text only, and its storyboards, re-rolls and regens name no images.
 
 A board job is the lead of a board run: it creates a service job whose segments
 are the board rows, each with its own images, re-rolls the latest one from a
@@ -22,9 +24,9 @@ from urllib.parse import quote, urlsplit
 import httpx
 
 from opendirector.domain.generation import GenerationError, GenerationFailure
-from opendirector.domain.h3_long_video import (H3_LONG_VIDEO_RATIOS, H3_LONG_VIDEO_RESULT_BYTES, attempt_id,
-                                               h3_long_video_capabilities, parse_storyboard, row_seconds, run_scope,
-                                               service_attempt)
+from opendirector.domain.h3_long_video import (H3_LONG_VIDEO_PROFILES, H3_LONG_VIDEO_RATIOS, H3_LONG_VIDEO_RESULT_BYTES,
+                                               attempt_id, h3_long_video_capabilities, parse_storyboard, row_seconds,
+                                               run_scope, service_attempt, text_only)
 from opendirector.domain.projects import ProjectError
 from opendirector.integrations.fasth3 import reference_tags
 from opendirector.integrations.generation_errors import checked, protocol_failure, provider_failure, transport_failure
@@ -150,15 +152,18 @@ class H3LongVideoGeneration(VolcengineGeneration):
 
     def prepare_inputs(self, project_id, task, config, *, complete=True):
         self.validate(task['kind'], config)
+        textual = text_only(config['modelId'])
+        profile = H3_LONG_VIDEO_PROFILES[config['modelId']]
         if task.get('videoMode', 'reference') != 'reference':
-            raise _inputs_error('H3 长视频续写只支持参考模式：用图片、视频或音频作参考。')
+            raise _inputs_error('H3 纯文本长视频只用文字生成，请使用参考模式且不连接媒体参考。' if textual
+                                else 'H3 长视频续写只支持参考模式：用图片、视频或音频作参考。')
         params = task.get('parameters') or {}
         if 'hop' in params:
             self._row(project_id, task, f'第 {params["hop"]["index"] + 1} 行',
-                      require_image=complete and not params['hop']['hasVideo'])
-            return dict(profile='h3-long-video', hop=params['hop']['index'])
+                      require_image=complete and not params['hop']['hasVideo'] and not textual, textual=textual)
+            return dict(profile=profile, hop=params['hop']['index'])
         if 'board' in params:
-            return self._board_inputs(project_id, task, params['board'])
+            return {**self._board_inputs(project_id, task, params['board'], textual), 'profile': profile}
         files, sources, manifest, context = [], [], [], []
         counts = dict.fromkeys(LIMITS, 0)
         for blob, meta, kind in references(self.store, project_id, task['referenceIds']):
@@ -167,6 +172,8 @@ class H3LongVideoGeneration(VolcengineGeneration):
                 context.append(reference_text(blob))
                 manifest.append({**entry, 'role': 'text'})
                 continue
+            if textual:
+                raise _inputs_error('H3 纯文本长视频不接受图片、视频或音频参考；文本参考会并入提示词。')
             if kind not in LIMITS:
                 raise _inputs_error('H3 长视频续写只接受图片、视频、音频和文本参考。')
             counts[kind] += 1
@@ -181,7 +188,7 @@ class H3LongVideoGeneration(VolcengineGeneration):
             manifest.append({**entry, 'role': 'reference'})
         if any(counts[kind] > limit for kind, limit in LIMITS.items()):
             raise _inputs_error('H3 长视频续写最多使用 1 段参考视频、9 张图片和 3 段音频。')
-        if complete and not counts['image'] and not counts['video']:
+        if complete and not textual and not counts['image'] and not counts['video']:
             raise _inputs_error('H3 长视频续写需要至少一张参考图片或一段参考视频。')
         tags = reference_tags(sources)
         content = task.get('promptContent')
@@ -204,20 +211,23 @@ class H3LongVideoGeneration(VolcengineGeneration):
         else:
             if not counts['video']:
                 # The service writes every timed-storyboard hop as a restyle of <Video 1> and its soundtrack.
-                raise ProjectError('带时间的分镜只用于参考视频改风格；只用图片时请用 segments 分段。', 422,
+                raise ProjectError('带时间的分镜只用于参考视频改风格；纯文本长视频请用一段文字或 segments 分段。' if textual
+                                   else '带时间的分镜只用于参考视频改风格；只用图片时请用 segments 分段。', 422,
                                    code='h3_long_video_storyboard')
             if context:
                 raise ProjectError('带时间的分镜不能再附加文本参考，请把文字写进分镜。', 422, code='h3_long_video_storyboard')
-        return dict(profile='h3-long-video', storyboard=board, opening=opening, files=files, references=manifest,
+        return dict(profile=profile, storyboard=board, opening=opening, files=files, references=manifest,
                     hasVideo=bool(counts['video']))
 
-    def _row(self, project_id, row, label, *, require_image):
+    def _row(self, project_id, row, label, *, require_image, textual=False):
         """One row's hop prompt with its own images numbered from <Picture 1>, and those images."""
         images, sources, context = [], [], []
         for blob, meta, kind in references(self.store, project_id, row['referenceIds']):
             if kind == 'text':
                 context.append(reference_text(blob))
                 continue
+            if textual:
+                raise _board_error(f'{label}只接受文本参考：纯文本长视频不使用分镜图、参考视频或音频。')
             if kind != 'image':
                 raise _board_error(f'{label}只接受分镜图和文本参考；参考视频和音频请连到成片节点。')
             mime = image_type(blob)
@@ -243,8 +253,8 @@ class H3LongVideoGeneration(VolcengineGeneration):
             raise _board_error(f'{label}缺少视频提示词。')
         return prompt, images
 
-    def _board_inputs(self, project_id, task, board):
-        """Segments of a board run: each row's hop prompt and the indexes of its own images."""
+    def _board_inputs(self, project_id, task, board, textual=False):
+        """Segments of a board run: each row's hop prompt and, unless the service is text-only, the indexes of its own images."""
         files, manifest, context = [], [], []
         counts = dict.fromkeys(LIMITS, 0)
         for blob, meta, kind in references(self.store, project_id, task['referenceIds']):
@@ -253,6 +263,8 @@ class H3LongVideoGeneration(VolcengineGeneration):
                 context.append(reference_text(blob))
                 manifest.append({**entry, 'role': 'text'})
                 continue
+            if textual:
+                raise _board_error('纯文本长视频的成片节点只接受文本参考。')
             if kind not in {'video', 'audio'}:
                 raise _board_error('成片节点只接受参考视频、音频和文本参考；分镜图请连到各行的视频节点。')
             counts[kind] += 1
@@ -265,7 +277,8 @@ class H3LongVideoGeneration(VolcengineGeneration):
         uploads, index, segments, prompts, chosen = [], {}, [], {}, {}
         extra = ''.join('\n' + item for item in context)
         for row in board['rows']:
-            prompt, images = self._row(project_id, row, f'第 {row["hop"] + 1} 行', require_image=not board['hasVideo'])
+            prompt, images = self._row(project_id, row, f'第 {row["hop"] + 1} 行',
+                                       require_image=not board['hasVideo'] and not textual, textual=textual)
             ids = []
             for meta, blob, mime in images:
                 key = str(meta['id'])
@@ -277,13 +290,15 @@ class H3LongVideoGeneration(VolcengineGeneration):
                 ids.append(key)
             prompts[row['hop']] = (prompt + extra).strip()
             chosen[row['hop']] = ids
-            segments.append({'duration': row_seconds(row['hop'], board['hasVideo']), 'prompt': prompts[row['hop']],
-                             'images': [index[key] for key in ids]})
+            segment = {'duration': row_seconds(row['hop'], board['hasVideo']), 'prompt': prompts[row['hop']]}
+            if not textual:
+                segment['images'] = [index[key] for key in ids]
+            segments.append(segment)
         if len(uploads) > JOB_IMAGES:
             raise _board_error(f'一条长视频最多使用 {JOB_IMAGES} 张不同的分镜图。')
-        return dict(profile='h3-long-video', storyboard={'type': 'segments', 'segments': segments}, opening=None,
-                    files=files + uploads, uploads=uploads, imageIds=list(index), prompts=prompts, images=chosen,
-                    references=manifest, hasVideo=board['hasVideo'])
+        return dict(storyboard={'type': 'segments', 'segments': segments}, opening=None,
+                    files=files + uploads, uploads=uploads, imageIds=list(index), prompts=prompts,
+                    images=None if textual else chosen, references=manifest, hasVideo=board['hasVideo'])
 
     @staticmethod
     def form(task, prepared):
@@ -385,17 +400,19 @@ class H3LongVideoGeneration(VolcengineGeneration):
                     or any(isinstance(item, bool) or not isinstance(item, int) or item < 0 for item in received)):
                 raise protocol_failure(stage)
             indexes = dict(zip(prepared['imageIds'], received))
-        hop = board['fromHop']
+        hop, chosen = board['fromHop'], prepared['images']
         if board.get('scope') == 'hop':
-            body = {'hop': hop, 'key': board['key'], 'prompt': prepared['prompts'][hop],
-                    'images': [indexes[key] for key in prepared['images'][hop]], 'seed': board.get('seedMode', 'new')}
+            body = {'hop': hop, 'key': board['key'], 'prompt': prepared['prompts'][hop], 'seed': board.get('seedMode', 'new')}
+            if chosen is not None:
+                body['images'] = [indexes[key] for key in chosen[hop]]
             value = await self._edit(client, config, suffix + '/regen', body, stage)
             if value.get('id') != base or value.get('from_hop') != hop or value.get('to_hop') != hop:
                 raise protocol_failure(stage)
         else:
             body = {'hop': hop, 'key': board['key'],
-                    'prompts': {str(row): prompt for row, prompt in prepared['prompts'].items()},
-                    'images': {str(row): [indexes[key] for key in ids] for row, ids in prepared['images'].items()}}
+                    'prompts': {str(row): prompt for row, prompt in prepared['prompts'].items()}}
+            if chosen is not None:
+                body['images'] = {str(row): [indexes[key] for key in ids] for row, ids in chosen.items()}
             value = await self._edit(client, config, suffix + '/reroll', body, stage, codes={'not_found'})
             if value.get('id') != base or value.get('from_hop') != hop:
                 raise protocol_failure(stage)

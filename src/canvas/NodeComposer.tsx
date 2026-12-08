@@ -521,6 +521,9 @@ export function NodeComposer({
           )
         : [];
   const hasDurationPicker = !longVideoRow && (supportsControl || durationValues.length > 0);
+  // A text-only service with a single mode has no input layout to choose.
+  const choosesVideoMode = !(backend && serviceModes.length === 1 &&
+    config?.inputRules.allowedKinds.every((kind) => kind === "text"));
   const scopes = longVideoRow ? hopScopes(longVideoRow) : null;
   const notes = longVideoRow ? hopNotes(longVideoRow) : null;
   const hopLength = longVideoRow ? hopSeconds(longVideoRow.hasVideo) : null;
@@ -1244,7 +1247,7 @@ export function NodeComposer({
               </select>
               </span>
             )}
-            {mode === "video" && (
+            {mode === "video" && choosesVideoMode && (
               <select
                 aria-label={t("generation.videoMode")}
                 value={settings.videoMode ?? "reference"}

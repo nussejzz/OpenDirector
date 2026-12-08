@@ -33,9 +33,13 @@ SKILLS = {
     'minimax-h3-official': 'h3-official-prompt-optimization',
     'seedance-2.0': 'seedance-prompt-optimization',
     'h3-long-video': 'h3-long-video-storyboard',
+    'h3-long-video-t2va': 'h3-long-video-t2va-storyboard',
 }
 # Skills a primary skill builds on, appended after it.
-SKILL_COMPANIONS = {'h3-long-video-storyboard': ('h3-official-prompt-optimization',)}
+SKILL_COMPANIONS = {'h3-long-video-storyboard': ('h3-official-prompt-optimization',),
+                    'h3-long-video-t2va-storyboard': ('h3-official-prompt-optimization',)}
+# Long-video skills write one board row's hop when the node is a row's hop node.
+BOARD_SKILLS = {'h3-long-video-storyboard', 'h3-long-video-t2va-storyboard'}
 MEDIA_PAYLOAD_LIMIT = 32 * 1024 * 1024
 MEDIA_FILE_LIMIT = MEDIA_PAYLOAD_LIMIT * 3 // 4
 VIDEO_MUXERS = {'video/mp4': 'mp4', 'video/webm': 'webm', 'video/quicktime': 'mov', 'video/ogg': 'ogg'}
@@ -184,7 +188,7 @@ class PromptOptimization:
                 rules += '\n\n' + (builtin_skills() / name / 'SKILL.md').read_text(encoding='utf-8')
         info = {'generationModel': generation.get('modelId'), 'mode': mode,
                 'durationSeconds': getattr(spec.parameters, 'durationSeconds', None) if spec else None}
-        if skill == 'h3-long-video-storyboard':
+        if skill in BOARD_SKILLS:
             from opendirector.application.long_video_board import row_context
             row = row_context(snapshot, item)
             if row:

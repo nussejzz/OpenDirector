@@ -1,8 +1,12 @@
-"""The self-hosted H3 long-video continuation service.
+"""The self-hosted H3 long-video continuation services.
 
-One job becomes a chain of MiniMax-H3 Ref2VA hops on the service, which also
-splices the hops into the delivered video. A prompt is either one prompt for
-every hop or a storyboard object the service plans its hops from.
+One job becomes a chain of MiniMax-H3 hops on the service, which also splices
+the hops into the delivered video. A prompt is either one prompt for every hop
+or a storyboard object the service plans its hops from.
+
+Two services share one protocol. ``ref2va-long`` chains Ref2VA hops from
+reference images, a video and audio. ``t2va-long`` chains text-to-video hops
+from text alone; its hops have the image-only lengths.
 """
 import json
 import math
@@ -10,11 +14,15 @@ import re
 
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.rule_facts import (LONG_VIDEO_FPS, LONG_VIDEO_HOP_FRAMES, LONG_VIDEO_RATIOS, LONG_VIDEO_ROW_LIMIT,
-                                            LONG_VIDEO_SECONDS_MAX)
+                                            LONG_VIDEO_SECONDS_MAX, LONG_VIDEO_T2VA_RATIOS)
 
 H3_LONG_VIDEO_MODEL = 'ref2va-long'
+H3_LONG_VIDEO_T2VA_MODEL = 't2va-long'
+# The input-rule profile of each model the services offer.
+H3_LONG_VIDEO_PROFILES = {H3_LONG_VIDEO_MODEL: 'h3-long-video', H3_LONG_VIDEO_T2VA_MODEL: 'h3-long-video-t2va'}
 H3_LONG_VIDEO_RESOLUTION = '768P'
 H3_LONG_VIDEO_RATIOS = LONG_VIDEO_RATIOS
+H3_LONG_VIDEO_T2VA_RATIOS = LONG_VIDEO_T2VA_RATIOS
 # Capabilities reach down to one continuation hop with a reference video (4.25 s); a whole job starts at 5 s.
 H3_LONG_VIDEO_SECONDS = (4, LONG_VIDEO_SECONDS_MAX)
 H3_LONG_VIDEO_JOB_SECONDS = (5, LONG_VIDEO_SECONDS_MAX)
@@ -34,29 +42,62 @@ IMAGE_SINGLE_FRAMES = (346, 362)
 REFERENCE_PLACEHOLDER = '<Reference>'
 
 
+def text_only(model_id):
+    """Whether a long-video model takes text alone: no reference images, video or audio."""
+    return model_id == H3_LONG_VIDEO_T2VA_MODEL
+
+
+def _check_model(model_id):
+    if model_id not in H3_LONG_VIDEO_PROFILES:
+        raise ProjectError('H3 长视频服务只提供 ref2va-long（全能参考）和 t2va-long（纯文本）两个模型。', 422,
+                           code='h3_long_video_model')
+
+
+def _seconds(model_id):
+    # Only Ref2VA hops with a reference video are shorter than a whole job.
+    return H3_LONG_VIDEO_JOB_SECONDS if text_only(model_id) else H3_LONG_VIDEO_SECONDS
+
+
+def long_video_ratios(model_id):
+    return H3_LONG_VIDEO_T2VA_RATIOS if text_only(model_id) else H3_LONG_VIDEO_RATIOS
+
+
 def h3_long_video_capabilities(model_id=H3_LONG_VIDEO_MODEL):
-    if model_id != H3_LONG_VIDEO_MODEL:
-        raise ProjectError('H3 长视频续写服务只提供 ref2va-long 模型。', 422, code='h3_long_video_model')
-    low, high = H3_LONG_VIDEO_SECONDS
+    _check_model(model_id)
+    low, high = _seconds(model_id)
     # Any length within the range is accepted (fractionalDuration): the service
     # aligns frames itself. The listed seconds are common stops within it.
-    return {'outputs': [{'resolution': H3_LONG_VIDEO_RESOLUTION, 'durations': list(H3_LONG_VIDEO_DURATION_STOPS)}],
+    return {'outputs': [{'resolution': H3_LONG_VIDEO_RESOLUTION,
+                         'durations': [second for second in H3_LONG_VIDEO_DURATION_STOPS if low <= second <= high]}],
             'defaultResolution': H3_LONG_VIDEO_RESOLUTION, 'defaultDuration': H3_LONG_VIDEO_DEFAULT_SECONDS,
             'dimensionStep': 2}
 
 
-def _output_error():
-    low, high = H3_LONG_VIDEO_SECONDS
+def _output_error(model_id=H3_LONG_VIDEO_MODEL):
+    low, high = _seconds(model_id)
+    if text_only(model_id):
+        return ProjectError(f'H3 纯文本长视频支持 768P、{low}–{high} 秒的时长和 16:9、9:16、1:1 画幅。',
+                            422, code='h3_long_video_output')
     return ProjectError(f'H3 长视频续写支持 768P 和 {low}–{high} 秒的时长，画幅由所选比例决定。',
                         422, code='h3_long_video_output')
 
 
-def validate_h3_long_video_outputs(capabilities):
-    low, high = H3_LONG_VIDEO_SECONDS
+def validate_h3_long_video_outputs(capabilities, model_id=H3_LONG_VIDEO_MODEL):
+    low, high = _seconds(model_id)
     if any(item['resolution'].upper() != H3_LONG_VIDEO_RESOLUTION or item.get('width') is not None
            or item.get('height') is not None or any(not low <= second <= high for second in item['durations'])
            for item in capabilities['outputs']):
-        raise _output_error()
+        raise _output_error(model_id)
+
+
+def long_video_ratio(model_id, ratio):
+    """The canvas ratio a job sends. A text-only job has no media to choose one from, so automatic is 16:9."""
+    ratio = 'auto' if ratio in (None, 'auto', 'adaptive') else ratio
+    if ratio == 'auto' and text_only(model_id):
+        ratio = H3_LONG_VIDEO_T2VA_RATIOS[0]
+    if ratio != 'auto' and ratio not in long_video_ratios(model_id):
+        raise _output_error(model_id)
+    return ratio
 
 
 def _storyboard_error():
@@ -164,31 +205,43 @@ def storyboard_text(prompt, prompt_content):
     return ''.join(part['text'] if part['type'] == 'text' else REFERENCE_PLACEHOLDER for part in prompt_content)
 
 
-def h3_long_video_parameters(config, intent, prompt, seed, *, has_video=False):
-    """Fix one job's request: total length, canvas ratio and seed."""
-    caps = config.get('videoCapabilities') or h3_long_video_capabilities(config['modelId'])
-    validate_h3_long_video_outputs(caps)
+def _check_intent(config, intent):
+    """The video capabilities a job of this configuration runs with, once its mode and resolution are checked."""
+    model = config['modelId']
+    caps = config.get('videoCapabilities') or h3_long_video_capabilities(model)
+    validate_h3_long_video_outputs(caps, model)
     if intent.get('videoMode', 'reference') != 'reference':
+        if text_only(model):
+            raise ProjectError('H3 纯文本长视频只用文字生成，请使用参考模式且不连接媒体参考。', 422, code='h3_long_video_inputs')
         raise ProjectError('H3 长视频续写只支持参考模式：用图片、视频或音频作参考。', 422, code='h3_long_video_inputs')
     if intent.get('resolution', 'auto') not in ('auto', H3_LONG_VIDEO_RESOLUTION):
-        raise _output_error()
+        raise _output_error(model)
+    return caps
+
+
+def h3_long_video_parameters(config, intent, prompt, seed, *, has_video=False):
+    """Fix one job's request: total length, canvas ratio and seed."""
+    model = config['modelId']
+    caps = _check_intent(config, intent)
     request = parse_storyboard(prompt)
+    if text_only(model) and request['storyboard']['type'] == 'storyboard':
+        raise ProjectError('带时间的分镜只用于参考视频改风格；纯文本长视频请用一段文字或 segments 分段。', 422,
+                           code='h3_long_video_storyboard')
     total = request['total']
     seconds = total if total is not None else intent.get('durationSeconds') or caps['defaultDuration']
     low, high = H3_LONG_VIDEO_JOB_SECONDS
     if not low <= seconds <= high:
         raise ProjectError(f'H3 长视频续写当前支持 {low}–{high} 秒，所选或分镜给出的总时长为 {seconds:g} 秒。',
                            422, code='h3_long_video_output')
-    # An image-only job of up to 362 frames is one service request, which the server caps at
-    # 15 s; lengths that align to 346–362 frames would be rejected at its first hop.
-    if not has_video and IMAGE_SINGLE_FRAMES[0] <= round(seconds * 24) <= IMAGE_SINGLE_FRAMES[1]:
+    # An image-only Ref2VA job of up to 362 frames is one service request, which the server caps at
+    # 15 s; lengths that align to 346–362 frames would be rejected at its first hop. A text-only
+    # service sends those frames as one request too.
+    if (not has_video and not text_only(model)
+            and IMAGE_SINGLE_FRAMES[0] <= round(seconds * 24) <= IMAGE_SINGLE_FRAMES[1]):
         raise ProjectError('只用图片时，服务无法生成约 14.4–15.1 秒的视频，请改为 14.3 秒以内或 15.2 秒以上。',
                            422, code='h3_long_video_output')
     # A pasted service request reproduces itself: its seed and ratio replace the node's.
-    ratio = request['aspectRatio'] or intent.get('aspectRatio')
-    ratio = 'auto' if ratio in (None, 'auto', 'adaptive') else ratio
-    if ratio not in ('auto', *H3_LONG_VIDEO_RATIOS):
-        raise _output_error()
+    ratio = long_video_ratio(model, request['aspectRatio'] or intent.get('aspectRatio'))
     seed = request['seed'] if request['seed'] is not None else seed % H3_LONG_VIDEO_SEED_LIMIT
     return dict(duration=seconds, aspect_ratio=ratio, resolution=H3_LONG_VIDEO_RESOLUTION, seed=seed,
                 storyboard_type=request['storyboard']['type'])
@@ -245,16 +298,8 @@ def run_scope(parameters):
 
 def board_parameters(config, intent, seeded, seed):
     """A board run's request: the lead's whole length and seed, or one row's hop length."""
-    caps = config.get('videoCapabilities') or h3_long_video_capabilities(config['modelId'])
-    validate_h3_long_video_outputs(caps)
-    if intent.get('videoMode', 'reference') != 'reference':
-        raise ProjectError('H3 长视频续写只支持参考模式：用图片、视频或音频作参考。', 422, code='h3_long_video_inputs')
-    if intent.get('resolution', 'auto') not in ('auto', H3_LONG_VIDEO_RESOLUTION):
-        raise _output_error()
-    ratio = intent.get('aspectRatio')
-    ratio = 'auto' if ratio in (None, 'auto', 'adaptive') else ratio
-    if ratio not in ('auto', *H3_LONG_VIDEO_RATIOS):
-        raise _output_error()
+    _check_intent(config, intent)
+    ratio = long_video_ratio(config['modelId'], intent.get('aspectRatio'))
     if 'hop' in seeded:
         hop = seeded['hop']
         return dict(duration=row_seconds(hop['index'], hop['hasVideo']), aspect_ratio=ratio,

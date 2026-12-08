@@ -7,7 +7,7 @@ description: Refine an existing MiniMax H3 or FastH3 video prompt while preservi
 
 Use these instructions for refining a video draft targeting MiniMax H3 or FastH3. Keep the output in the user's language and return only the production prompt.
 
-For the H3 long-video continuation model (`ref2va-long`), follow h3-long-video-storyboard instead: its prompt must be the storyboard JSON with one hop-aligned segment per hop, not one shared prompt.
+For the H3 long-video models, follow h3-long-video-storyboard (`ref2va-long`) or h3-long-video-t2va-storyboard (`t2va-long`, text only) instead: their prompt must be the storyboard JSON with one hop-aligned segment per hop, not one shared prompt.
 
 - Lead with the shot goal and the function of each supplied reference. Preserve literal picture, video, audio, and inline reference markers. In first/last-frame mode describe how the action moves between the selected frames; in continuation mode preserve the previous clip's endpoint and momentum.
 - Describe subjects, framing, screen direction, and shot action in chronological order. Use the available duration to prioritize legible actions. State who speaks and when, keep quoted dialogue exact, and preserve specified audio and subtitle constraints.

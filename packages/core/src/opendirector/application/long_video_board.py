@@ -2,7 +2,8 @@
 
 A board group holds the final-video node and one row group per hop. A row holds
 that hop's storyboard images and its hop node, whose prompt and connected images
-describe the hop. Generating the final node runs every row as a new service job.
+describe the hop. On a text-only board (the t2va-long model) a row holds only its
+hop node, and its prompt alone describes the hop. Generating the final node runs every row as a new service job.
 Generating a row's hop node regenerates that hop and every later one on the
 board's latest service job, because each hop continues from the one before it,
 or only that hop, locked to the hops before and after it.
@@ -18,7 +19,8 @@ from opendirector.domain.creation.canvas import media_card_size
 from opendirector.domain.creation.commands import parse_command
 from opendirector.domain.creation.generation import Job
 from opendirector.domain.creation.validation import ContractError
-from opendirector.domain.h3_long_video import board_seconds, row_seconds, service_attempt
+from opendirector.domain.h3_long_video import (H3_LONG_VIDEO_PROFILES, board_seconds, long_video_ratios, row_seconds,
+                                               service_attempt, text_only)
 from opendirector.domain.projects import ProjectError
 
 ACTIVE = {'queued', 'running'}
@@ -230,12 +232,15 @@ PAD, GAP, HEADER = 24, 40, 56
 TEXT_CARD = (320, 200)
 TITLES = {
     'zh-CN': dict(final='成片', row='分镜 {n} · {t0:.1f}–{t1:.1f} 秒', text='分镜 {n} 图片提示词', image='分镜 {n} 分镜图',
-                  hop='第 {n} 跳视频', sheet_text='角色设定图提示词', sheet_image='角色设定图', note='按下方分镜行逐跳生成整条长视频：每一行的视频提示词和连到它的分镜图决定那一跳。'),
+                  hop='第 {n} 跳视频', sheet_text='角色设定图提示词', sheet_image='角色设定图', note='按下方分镜行逐跳生成整条长视频：每一行的视频提示词和连到它的分镜图决定那一跳。',
+                  note_text='按下方分镜行逐跳生成整条长视频：每一行的视频提示词决定那一跳。'),
     'en-US': dict(final='Final video', row='Shot {n} · {t0:.1f}–{t1:.1f} s', text='Shot {n} image prompt',
                   image='Shot {n} storyboard image', hop='Hop {n} video', sheet_text='Character sheet prompt',
                   sheet_image='Character sheet',
-                  note='Generates the whole video from the rows below, one hop per row: each row\'s video prompt and the images connected to it.'),
+                  note='Generates the whole video from the rows below, one hop per row: each row\'s video prompt and the images connected to it.',
+                  note_text='Generates the whole video from the rows below, one hop per row: each row\'s video prompt describes its hop.'),
 }
+NOTES = {'note', 'note_text'}
 
 
 def _media_card(kind, ratio, edge):
@@ -277,8 +282,20 @@ def _board_position(snapshot, payload):
     return dict(x=min(item.position.x for item in top), y=max(item.position.y + item.height for item in top) + 120)
 
 
-def board_operations(snapshot, payload, command_id, text_assets):
-    """The atomic canvas operations that lay out a new board."""
+def _check_workflow(payload, model):
+    """The model decides the board: Ref2VA rows take storyboard images, text-only rows take a prompt alone."""
+    if model is None or model.get('protocol') != 'h3_long_video' or model.get('modelId') not in H3_LONG_VIDEO_PROFILES:
+        raise _error('长视频分镜板的成片节点须使用 H3 长视频模型：ref2va-long（全能参考）或 t2va-long（纯文本）。', None)
+    if payload.aspectRatio not in long_video_ratios(model['modelId']):
+        raise _error(f'所选长视频模型不支持 {payload.aspectRatio} 画幅，可选 {"、".join(long_video_ratios(model["modelId"]))}。', None)
+    if text_only(model['modelId']) and (payload.characterPrompt or payload.referenceItemIds or any(row.imagePrompt for row in payload.rows)):
+        raise _error('纯文本长视频板只写每一行的视频提示词：不建角色设定图和分镜图，成片节点也不引用参考视频或音频。', None)
+
+
+def board_operations(snapshot, payload, command_id, text_assets, model):
+    """The atomic canvas operations that lay out a new board for its video model's configuration."""
+    _check_workflow(payload, model)
+    textual = text_only(model['modelId'])
     project_id = snapshot.project.id
     items = {item.id: item for item in snapshot.canvasItems if item.visible}
     sources = [items.get(item_id) for item_id in payload.referenceItemIds]
@@ -301,6 +318,9 @@ def board_operations(snapshot, payload, command_id, text_assets):
     final_spec = uuid5(command_id, 'final-spec')
     final_id = uuid5(command_id, 'final')
     video_parameters = dict(videoMode='reference', aspectRatio=ratio)
+    # A fixed seed belongs to the final node: every new run of the whole video starts from it.
+    final_parameters = {**video_parameters, 'durationSeconds': board_seconds(len(payload.rows), has_video),
+                        **({'seed': payload.seed} if payload.seed is not None else {})}
     header_width = final_card[0] + (GAP + TEXT_CARD[0] + GAP + sheet_card[0] if payload.characterPrompt else 0)
     operations = [
         dict(type='canvas.show', payload=dict(positionSpace='canvas', item=dict(
@@ -309,7 +329,7 @@ def board_operations(snapshot, payload, command_id, text_assets):
             longVideo=dict(role='board')))),
         dict(type='canvas.createGeneration', payload=dict(
             spec=dict(id=final_spec, projectId=project_id, kind='video', purpose='generation', modelConfigId=payload.videoModelConfigId,
-                      prompt=text['note'], parameters={**video_parameters, 'durationSeconds': board_seconds(len(payload.rows), has_video)}),
+                      prompt=text['note_text' if textual else 'note'], parameters=final_parameters),
             item=dict(id=final_id, projectId=project_id, kind='video', title=text['final'], parentId=board_id,
                       position=dict(x=PAD, y=HEADER), width=final_card[0], height=final_card[1],
                       binding=dict(role='generation', objectRef=dict(objectType='generation_spec', id=final_spec))),
@@ -330,7 +350,7 @@ def board_operations(snapshot, payload, command_id, text_assets):
     start = 0.0
     for hop, row in enumerate(payload.rows):
         seconds = row_seconds(hop, has_video)
-        names = {key: value.format(n=hop + 1, t0=start, t1=start + seconds) for key, value in text.items() if key != 'note'}
+        names = {key: value.format(n=hop + 1, t0=start, t1=start + seconds) for key, value in text.items() if key not in NOTES}
         start += seconds
         row_id = uuid5(command_id, f'row-{hop}')
         operations.append(dict(type='canvas.show', payload=dict(item=dict(
@@ -360,6 +380,14 @@ def board_operations(snapshot, payload, command_id, text_assets):
     return operations
 
 
+def _video_model(projects, config_id):
+    from opendirector.ports.gateway import gateway
+    try:
+        return gateway().models(projects.local.repository).resolve(str(config_id), 'video')
+    except ProjectError:
+        return None
+
+
 def create_board(projects, command, *, session=None, source='ui'):
     """Write each row's image prompt as a text asset, then lay out the board in one commit."""
     from opendirector.application.creation_assets import CreationAssets
@@ -368,9 +396,14 @@ def create_board(projects, command, *, session=None, source='ui'):
     if replay is not None:
         return replay
     payload = command.payload
+    model = _video_model(projects, payload.videoModelConfigId)
     texts = {hop: (f'shot_{hop + 1:02d}_image_prompt.txt', row.imagePrompt) for hop, row in enumerate(payload.rows) if row.imagePrompt}
     if payload.characterPrompt:
         texts['sheet'] = ('character_sheet_prompt.txt', payload.characterPrompt)
+    try:
+        _check_workflow(payload, model)
+    except ContractError:
+        texts = {}  # The commit refuses this board; write no prompts for it first.
     written = {}
     for key, (name, body) in texts.items():
         # Derived command IDs make a retried board reuse the prompts it already wrote.
@@ -384,7 +417,7 @@ def create_board(projects, command, *, session=None, source='ui'):
     def accept(before):
         assets = {key: next(asset for asset in before.assets if asset.id == asset_id) for key, asset_id in written.items()}
         batch = parse_command(dict(commandId=command.commandId, projectId=command.projectId, type='creation.batch',
-                                   payload=dict(operations=board_operations(before, payload, command.commandId, assets))))
+                                   payload=dict(operations=board_operations(before, payload, command.commandId, assets, model))))
         return CreationCanvas(projects).apply(before, batch)
 
     return projects.commit(command, accept, session=session, source=source)

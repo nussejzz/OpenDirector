@@ -9835,7 +9835,7 @@
             "type": "string"
           },
           "videoModelConfigId": {
-            "description": "H3 long-video continuation (ref2va-long) configuration for the final node and every hop node.",
+            "description": "H3 long-video configuration for the final node and every hop node. Its model sets the workflow: ref2va-long (full reference: storyboard images, a reference video and audio) or t2va-long (text only: each row holds just its hop video node).",
             "format": "uuid",
             "title": "Videomodelconfigid",
             "type": "string"
@@ -9856,7 +9856,7 @@
           },
           "aspectRatio": {
             "default": "16:9",
-            "description": "Canvas ratio of the video and the storyboard images.",
+            "description": "Canvas ratio of the video and the storyboard images; t2va-long renders 16:9, 9:16 and 1:1 only.",
             "enum": [
               "16:9",
               "9:16",
@@ -9880,12 +9880,12 @@
               }
             ],
             "default": null,
-            "description": "Character sheet image prompt. Adds a sheet image node that every row image and hop node references as <Picture 1>.",
+            "description": "ref2va-long only. Character sheet image prompt. Adds a sheet image node that every row image and hop node references as <Picture 1>.",
             "title": "Characterprompt"
           },
           "referenceItemIds": {
             "default": [],
-            "description": "Canvas video or audio nodes the final node references: at most one reference video and three audio tracks. With a reference video every hop is 4.25 s (the first 5.17 s); otherwise 10.625 s (the first 11.54 s).",
+            "description": "ref2va-long only. Canvas video or audio nodes the final node references: at most one reference video and three audio tracks. With a reference video every hop is 4.25 s (the first 5.17 s); otherwise, and on a t2va-long board, 10.625 s (the first 11.54 s).",
             "items": {
               "format": "uuid",
               "type": "string"
@@ -9893,6 +9893,21 @@
             "maxItems": 4,
             "title": "Referenceitemids",
             "type": "array"
+          },
+          "seed": {
+            "anyOf": [
+              {
+                "exclusiveMaximum": 1073741824,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fixed seed on the final node: every new run of the whole video starts from it, hop k using seed + 10007·k. Omit it to draw a new seed for every run. A row regenerated later keeps or replaces its own hop's seed.",
+            "title": "Seed"
           },
           "rows": {
             "description": "One row per hop, in playback order.",
@@ -9998,7 +10013,7 @@
         "additionalProperties": false,
         "properties": {
           "videoPrompt": {
-            "description": "This hop's video prompt. Write <Picture n> for the n-th image connected to this row's hop node.",
+            "description": "This hop's video prompt. On a ref2va-long board write <Picture n> for the n-th image connected to this row's hop node; on a t2va-long board it is a text-to-video prompt and names no pictures.",
             "maxLength": 20000,
             "minLength": 1,
             "title": "Videoprompt",
@@ -10016,7 +10031,7 @@
               }
             ],
             "default": null,
-            "description": "Keyframe image prompt. Adds an editable prompt card and an image node that edits from the character sheet and the previous row's keyframe, connected to this row's hop node.",
+            "description": "ref2va-long only. Keyframe image prompt. Adds an editable prompt card and an image node that edits from the character sheet and the previous row's keyframe, connected to this row's hop node.",
             "title": "Imageprompt"
           },
           "title": {
@@ -31042,7 +31057,7 @@
             "type": "string"
           },
           "videoModelConfigId": {
-            "description": "H3 long-video continuation (ref2va-long) configuration for the final node and every hop node.",
+            "description": "H3 long-video configuration for the final node and every hop node. Its model sets the workflow: ref2va-long (full reference: storyboard images, a reference video and audio) or t2va-long (text only: each row holds just its hop video node).",
             "format": "uuid",
             "title": "Videomodelconfigid",
             "type": "string"
@@ -31063,7 +31078,7 @@
           },
           "aspectRatio": {
             "default": "16:9",
-            "description": "Canvas ratio of the video and the storyboard images.",
+            "description": "Canvas ratio of the video and the storyboard images; t2va-long renders 16:9, 9:16 and 1:1 only.",
             "enum": [
               "16:9",
               "9:16",
@@ -31087,12 +31102,12 @@
               }
             ],
             "default": null,
-            "description": "Character sheet image prompt. Adds a sheet image node that every row image and hop node references as <Picture 1>.",
+            "description": "ref2va-long only. Character sheet image prompt. Adds a sheet image node that every row image and hop node references as <Picture 1>.",
             "title": "Characterprompt"
           },
           "referenceItemIds": {
             "default": [],
-            "description": "Canvas video or audio nodes the final node references: at most one reference video and three audio tracks. With a reference video every hop is 4.25 s (the first 5.17 s); otherwise 10.625 s (the first 11.54 s).",
+            "description": "ref2va-long only. Canvas video or audio nodes the final node references: at most one reference video and three audio tracks. With a reference video every hop is 4.25 s (the first 5.17 s); otherwise, and on a t2va-long board, 10.625 s (the first 11.54 s).",
             "items": {
               "format": "uuid",
               "type": "string"
@@ -31100,6 +31115,21 @@
             "maxItems": 4,
             "title": "Referenceitemids",
             "type": "array"
+          },
+          "seed": {
+            "anyOf": [
+              {
+                "exclusiveMaximum": 1073741824,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fixed seed on the final node: every new run of the whole video starts from it, hop k using seed + 10007·k. Omit it to draw a new seed for every run. A row regenerated later keeps or replaces its own hop's seed.",
+            "title": "Seed"
           },
           "rows": {
             "description": "One row per hop, in playback order.",
@@ -31213,7 +31243,7 @@
         "additionalProperties": false,
         "properties": {
           "videoPrompt": {
-            "description": "This hop's video prompt. Write <Picture n> for the n-th image connected to this row's hop node.",
+            "description": "This hop's video prompt. On a ref2va-long board write <Picture n> for the n-th image connected to this row's hop node; on a t2va-long board it is a text-to-video prompt and names no pictures.",
             "maxLength": 20000,
             "minLength": 1,
             "title": "Videoprompt",
@@ -31231,7 +31261,7 @@
               }
             ],
             "default": null,
-            "description": "Keyframe image prompt. Adds an editable prompt card and an image node that edits from the character sheet and the previous row's keyframe, connected to this row's hop node.",
+            "description": "ref2va-long only. Keyframe image prompt. Adds an editable prompt card and an image node that edits from the character sheet and the previous row's keyframe, connected to this row's hop node.",
             "title": "Imageprompt"
           },
           "title": {

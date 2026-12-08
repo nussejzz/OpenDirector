@@ -14,7 +14,7 @@ from .canvas import GroupAssembly, CanvasItem
 from .contract_messages import contract_error, contract_text, kebab
 from .editors import EditorDocument, TimelineDocument
 from .pipeline import PipelineCachePolicy, PipelineScope
-from opendirector.domain.rule_facts import PROMPT_MAX_LENGTH
+from opendirector.domain.rule_facts import LONG_VIDEO_SEED_LIMIT, PROMPT_MAX_LENGTH
 from .generation import GenerationSpec, Job, PromptPart, Reference
 
 
@@ -369,22 +369,29 @@ class ReferenceRemove(Contract):
 
 class LongVideoBoardRow(Contract):
     videoPrompt: str = Field(min_length=1, max_length=PROMPT_MAX_LENGTH,
-        description="This hop's video prompt. Write <Picture n> for the n-th image connected to this row's hop node.")
+        description="This hop's video prompt. On a ref2va-long board write <Picture n> for the n-th image connected to this row's hop node; "
+                    'on a t2va-long board it is a text-to-video prompt and names no pictures.')
     imagePrompt: str | None = Field(default=None, min_length=1, max_length=PROMPT_MAX_LENGTH,
-        description="Keyframe image prompt. Adds an editable prompt card and an image node that edits from the character sheet and the previous row's keyframe, connected to this row's hop node.")
+        description="ref2va-long only. Keyframe image prompt. Adds an editable prompt card and an image node that edits from the character sheet and the previous row's keyframe, connected to this row's hop node.")
     title: str | None = Field(default=None, min_length=1, max_length=80, description='Row title; defaults to the row number and time span.')
 
 
 class LongVideoBoardCreate(Contract):
     title: str = Field(min_length=1, max_length=120, description='Board title.')
-    videoModelConfigId: UUID = Field(description='H3 long-video continuation (ref2va-long) configuration for the final node and every hop node.')
+    videoModelConfigId: UUID = Field(description='H3 long-video configuration for the final node and every hop node. Its model sets the workflow: '
+                                                 'ref2va-long (full reference: storyboard images, a reference video and audio) or '
+                                                 't2va-long (text only: each row holds just its hop video node).')
     imageModelConfigId: UUID | None = Field(default=None, description='Image configuration for the storyboard images; required when a row has imagePrompt.')
-    aspectRatio: Literal['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'] = Field(default='16:9', description='Canvas ratio of the video and the storyboard images.')
+    aspectRatio: Literal['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'] = Field(default='16:9',
+        description='Canvas ratio of the video and the storyboard images; t2va-long renders 16:9, 9:16 and 1:1 only.')
     characterPrompt: str | None = Field(default=None, min_length=1, max_length=PROMPT_MAX_LENGTH,
-        description='Character sheet image prompt. Adds a sheet image node that every row image and hop node references as <Picture 1>.')
+        description='ref2va-long only. Character sheet image prompt. Adds a sheet image node that every row image and hop node references as <Picture 1>.')
     referenceItemIds: tuple[UUID, ...] = Field(default=(), max_length=4,
-        description='Canvas video or audio nodes the final node references: at most one reference video and three audio tracks. '
-                    'With a reference video every hop is 4.25 s (the first 5.17 s); otherwise 10.625 s (the first 11.54 s).')
+        description='ref2va-long only. Canvas video or audio nodes the final node references: at most one reference video and three audio tracks. '
+                    'With a reference video every hop is 4.25 s (the first 5.17 s); otherwise, and on a t2va-long board, 10.625 s (the first 11.54 s).')
+    seed: Annotated[int, Field(strict=True, ge=0, lt=LONG_VIDEO_SEED_LIMIT)] | None = Field(default=None, exclude_if=lambda value: value is None,
+        description="Fixed seed on the final node: every new run of the whole video starts from it, hop k using seed + 10007·k. "
+                    'Omit it to draw a new seed for every run. A row regenerated later keeps or replaces its own hop\'s seed.')
     rows: tuple[LongVideoBoardRow, ...] = Field(min_length=1, max_length=70, description='One row per hop, in playback order.')
     position: Point | None = Field(default=None, description='Absolute canvas position of the board; defaults to below the existing items.')
     locale: Literal['zh-CN', 'en-US'] = Field(default='zh-CN', description='Language of the default titles.')

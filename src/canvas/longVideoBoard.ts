@@ -5,6 +5,7 @@ import { displayedAssetId } from "../backend/creationClient.ts";
 import { incomingReferenceNodes } from "./generationReferenceContent.ts";
 import type { CanvasDocument, CanvasNode } from "./model.ts";
 import type { MessageKey } from "../i18n/types.ts";
+import type { ModelConfig } from "../backend/rules.ts";
 
 export type LongVideoMarker = NonNullable<CanvasNode["longVideo"]>;
 export type LongVideoScope = "hop" | "onward";
@@ -246,3 +247,25 @@ export function boardVersionAction(version: Pick<LongVideoVersion, "inFinal"> | 
   return version?.inFinal ? "apply" as const : "blocked" as const;
 }
 
+/** A board's workflow follows its video model: Ref2VA with storyboard images and references, or text only. */
+export type BoardWorkflow = "ref2va" | "t2va";
+const WORKFLOW_PROFILES: Record<BoardWorkflow, string> = { ref2va: "h3-long-video", t2va: "h3-long-video-t2va" };
+
+export function boardVideoModels<T extends Pick<ModelConfig, "kind" | "protocol" | "inputRules">>(
+  models: readonly T[],
+  workflow: BoardWorkflow,
+): T[] {
+  return models.filter((model) => model.kind === "video" && model.protocol === "h3_long_video" &&
+    model.inputRules.profile === WORKFLOW_PROFILES[workflow]);
+}
+
+/** Full reference when clips are selected or its service is set up; text only when only that service is. */
+export function defaultWorkflow(models: readonly Pick<ModelConfig, "kind" | "protocol" | "inputRules">[], hasReferences: boolean): BoardWorkflow {
+  return !hasReferences && !boardVideoModels(models, "ref2va").length && boardVideoModels(models, "t2va").length ? "t2va" : "ref2va";
+}
+
+/** The canvases a board model renders, in the order the board command lists them. */
+export function boardRatios(model: Pick<ModelConfig, "inputRules"> | undefined): (typeof RULE_FACTS.h3LongVideoRatios)[number][] {
+  const allowed = model?.inputRules.aspectRatios;
+  return RULE_FACTS.h3LongVideoRatios.filter((ratio) => !allowed || allowed.includes(ratio));
+}

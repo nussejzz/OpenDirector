@@ -3,6 +3,7 @@ import asyncio
 from io import BytesIO
 import json
 import re
+from urllib.parse import parse_qs
 from types import SimpleNamespace
 from typing import get_args
 from uuid import uuid4
@@ -29,7 +30,7 @@ from opendirector.integrations.providers import GenerationProviders
 from opendirector_api.localization import localized_error_for_language
 from generation_helpers import new_project, settled
 from test_creation_canvas_service import media, send, ver
-from test_h3_long_video import clip, form_parts, saved  # noqa: F401  (clip is a fixture)
+from test_h3_long_video import clip, form_parts, saved, saved_t2va  # noqa: F401  (clip is a fixture)
 
 
 pytestmark = pytest.mark.cpu
@@ -56,7 +57,10 @@ class Service:
         if method == 'POST' and path == '/api/jobs':
             if self.reject_create:
                 return httpx.Response(400, json={'error': {'message': 'bad request'}})
-            parts = form_parts(request)
+            if request.headers['content-type'] == 'application/x-www-form-urlencoded':
+                parts = [(name, None, value.encode()) for name, (value,) in parse_qs(request.content.decode()).items()]
+            else:
+                parts = form_parts(request)
             fields = {name: data.decode() for name, filename, data in parts if filename is None}
             board = json.loads(fields['storyboard'])
             images = [data for name, filename, data in parts if name == 'images']
@@ -93,7 +97,7 @@ class Service:
                                              'to_hop': prior['until']})
         if method == 'POST' and rest == '/regen':
             body = json.loads(request.content)
-            assert set(body) == {'hop', 'key', 'prompt', 'images', 'seed'} and body['seed'] in {'new', 'keep'}
+            assert set(body) - {'images'} == {'hop', 'key', 'prompt', 'seed'} and body['seed'] in {'new', 'keep'}
             if self.refuse:
                 return httpx.Response(self.refuse[0], json={'error': self.refuse[1]})
             prior = next((item for item in job['rerolls'] if item['key'] == body['key']), None)
@@ -856,3 +860,143 @@ async def test_a_hop_edit_failure_names_its_cause_on_the_final_node_and_the_row(
         assert not blocking_version_jobs(snapshot, final) and not blocking_version_jobs(snapshot, hops[1])
     finally:
         await runner.close()
+
+
+TEXT_ROWS = [dict(videoPrompt='integrated_multimodal_description: [Shot 1] 夜市面摊开张，柴犬摊主揭开锅盖。'),
+             dict(videoPrompt='integrated_multimodal_description: [Shot 1] 面摊继续：柴犬摊主捞面。'),
+             dict(videoPrompt='integrated_multimodal_description: [Shot 1] 面摊继续：柴犬摊主收起灯笼。')]
+
+
+def text_board(tmp_path, **extra):
+    project = new_project(tmp_path)
+    projects, pid, session = project
+    configs = ModelConfigs(projects.local.repository)
+    video = saved_t2va(configs)
+    receipt = send(projects, pid, 'longVideo.createBoard', session=session, title='夜市', videoModelConfigId=video['id'],
+                   aspectRatio='9:16', rows=TEXT_ROWS, **extra)
+    assert receipt.status == 'applied', receipt
+    return project, CreationGeneration(projects, configs), video
+
+
+def test_a_text_only_board_holds_one_hop_node_per_row_and_fixes_its_seed(tmp_path):
+    (projects, pid, _), _, video = text_board(tmp_path, seed=11602951, locale='en-US')
+    snapshot, final, hops = nodes(projects, pid)
+    specs = {spec.id: spec for spec in snapshot.generationSpecs}
+    lead = specs[final.binding.objectRef.id]
+    assert lead.parameters.seed == 11602951 and lead.parameters.aspectRatio == '9:16'
+    assert lead.parameters.durationSeconds == pytest.approx(board_seconds(3, False))
+    assert lead.prompt == "Generates the whole video from the rows below, one hop per row: each row's video prompt describes its hop."
+    for hop, row in zip(hops, TEXT_ROWS):
+        assert [item.kind for item in snapshot.canvasItems if item.parentId == hop.parentId] == ['video']
+        spec = specs[hop.binding.objectRef.id]
+        assert spec.prompt == row['videoPrompt'] and str(spec.modelConfigId) == video['id'] and spec.parameters.seed is None
+    assert [spec.parameters.durationSeconds for spec in (specs[hop.binding.objectRef.id] for hop in hops)] == [
+        row_seconds(0, False), row_seconds(1, False), row_seconds(2, False)]
+    assert not snapshot.references and not [asset for asset in snapshot.assets if asset.kind == 'text']
+    assert 'seed' not in LongVideoBoardCreate.model_validate(dict(title='a', videoModelConfigId=video['id'], rows=TEXT_ROWS)).model_dump()
+
+
+@pytest.mark.parametrize('extra, text', [
+    (dict(rows=[dict(videoPrompt='a', imagePrompt='夜市全景')]), '纯文本长视频板只写每一行的视频提示词'),
+    (dict(characterPrompt='柴犬设定图'), '纯文本长视频板只写每一行的视频提示词'),
+    (dict(aspectRatio='4:3'), '不支持 4:3 画幅'),
+])
+def test_a_text_only_board_takes_no_pictures_and_three_canvases(tmp_path, extra, text):
+    project = new_project(tmp_path)
+    projects, pid, session = project
+    configs = ModelConfigs(projects.local.repository)
+    video = saved_t2va(configs)
+    image = configs.save('image', 'https://ark.test', 'image', 'key')
+    payload = {**dict(title='夜市', videoModelConfigId=video['id'], imageModelConfigId=image['id'], rows=TEXT_ROWS), **extra}
+    receipt = send(projects, pid, 'longVideo.createBoard', session=session, **payload)
+    assert receipt.status == 'rejected' and receipt.issues[0].code == 'h3_long_video_board' and text in receipt.issues[0].message
+    # The board is refused before any prompt card is written.
+    assert not projects.snapshot(pid).assets and not projects.snapshot(pid).canvasItems
+    english = localized_error_for_language('en-US', chinese=receipt.issues[0].message, status=422, code='h3_long_video_board')
+    assert 't2va-long board has video prompts only' in english
+
+
+def test_a_board_needs_a_long_video_model(tmp_path):
+    project = new_project(tmp_path)
+    projects, pid, session = project
+    plain = ModelConfigs(projects.local.repository).save('video', 'http://127.0.0.1:8190/v1', 'plain-video', '',
+                                                         connection_type='self_hosted', protocol='vllm_omni', video_adapter='standard')
+    image = ModelConfigs(projects.local.repository).save('image', 'https://ark.test', 'image', 'key')
+    for model_id in (plain['id'], str(uuid4())):
+        receipt = send(projects, pid, 'longVideo.createBoard', session=session, title='夜市', videoModelConfigId=model_id,
+                       imageModelConfigId=image['id'], rows=[dict(videoPrompt='a', imagePrompt='夜市全景')])
+        assert receipt.status == 'rejected' and 'ref2va-long（全能参考）或 t2va-long（纯文本）' in receipt.issues[0].message
+    assert not projects.snapshot(pid).assets
+
+
+@pytest.mark.anyio
+async def test_a_text_only_board_runs_and_edits_hops_without_images(tmp_path, clip):
+    project, runner, _ = text_board(tmp_path, seed=11602951)
+    projects, pid, session = project
+    service = Service(clip)
+    serve(runner, service)
+    try:
+        _, final, hops = nodes(projects, pid)
+        await ran(runner, projects, pid, session, final)
+        snapshot, final, hops = nodes(projects, pid)
+        first, = leads(snapshot)
+        assert first.status == 'succeeded' and first.adapterParameters['seed'] == 11602951
+        created = service.jobs[first.externalTaskId]
+        assert not created['images'] and (created['fields']['seed'], created['fields']['aspect_ratio']) == ('11602951', '9:16')
+        assert [set(segment) for segment in created['board']['segments']] == [{'duration', 'prompt'}] * 3
+        assert [segment['prompt'] for segment in created['board']['segments']] == [row['videoPrompt'] for row in TEXT_ROWS]
+        assert all(job.status == 'succeeded' for job in snapshot.jobs) and len(snapshot.jobs) == 4
+
+        set_prompt(project, hops[1], TEXT_ROWS[1]['videoPrompt'] + ' 柴犬摊主转了一圈。')
+        before = len(service.calls)
+        receipt = await ran(runner, projects, pid, session, hops[1], longVideoScope='hop', longVideoSeed='keep')
+        posts = [request for request in service.calls[before:] if request.method == 'POST']
+        assert len(receipt.jobIds) == 2 and [request.url.path.rsplit('/', 1)[1] for request in posts] == ['regen']
+        second = leads(projects.snapshot(pid))[-1]
+        assert json.loads(posts[0].content) == {'hop': 1, 'key': second.id.hex, 'seed': 'keep',
+                                                'prompt': TEXT_ROWS[1]['videoPrompt'] + ' 柴犬摊主转了一圈。'}
+        assert second.status == 'succeeded' and facts(second)['scope'] == 'hop'
+
+        before = len(service.calls)
+        await ran(runner, projects, pid, session, hops[1])
+        posts = [request for request in service.calls[before:] if request.method == 'POST']
+        assert [request.url.path.rsplit('/', 1)[1] for request in posts] == ['reroll']
+        body = json.loads(posts[0].content)
+        assert set(body) == {'hop', 'key', 'prompts'} and sorted(body['prompts']) == ['1', '2']
+        snapshot, final, hops = nodes(projects, pid)
+        assert [len(row_jobs(snapshot, item)) for item in hops] == [1, 3, 2]
+        # The fixed seed belongs to new runs; regenerating a row keeps the service job's seed.
+        assert {lead.adapterParameters['seed'] for lead in leads(snapshot)} == {11602951}
+    finally:
+        await runner.close()
+
+
+def test_a_text_only_row_takes_no_pictures(tmp_path):
+    project, runner, _ = text_board(tmp_path)
+    projects, pid, session = project
+    picture_asset = CreationToolAssets(projects).import_file(str(pid), str(uuid4()), 'shot.png', picture('red'), session)
+    _, final, hops = nodes(projects, pid)
+    connect(project, hops[0], place(project, hops[0].parentId, picture_asset, '分镜图'))
+    # The shared rules refuse the picture on the row's spec before any job exists ...
+    receipt = runner.prepare(submit(projects, pid, final), session=session)
+    assert receipt.status == 'rejected' and not projects.snapshot(pid).jobs
+    assert (receipt.issues[0].code, receipt.issues[0].objectId) == ('invalid_input', hops[0].binding.objectRef.id)
+    # ... and the adapter sends a text-only service no picture even for a row job accepted earlier.
+    row = dict(kind='video', projectId=str(pid), prompt='夜市', referenceIds=[picture_asset['id']], videoMode='reference',
+               parameters=dict(hop=dict(index=0, hasVideo=False)))
+    with pytest.raises(ProjectError) as error:
+        GenerationProviders(runner.store).prepare_inputs(str(pid), row, saved_t2va(runner.configs))
+    assert error.value.code == 'h3_long_video_board' and '只接受文本参考' in str(error.value)
+
+
+def test_a_full_reference_board_fixes_its_seed_on_new_runs_only(tmp_path):
+    project = new_project(tmp_path)
+    configs = ModelConfigs(project[0].local.repository)
+    create(project, configs, [dict(videoPrompt=row['videoPrompt']) for row in ROWS], seed=7)
+    projects, pid, session = project
+    snapshot, final, _ = nodes(projects, pid)
+    spec = next(spec for spec in snapshot.generationSpecs if spec.id == final.binding.objectRef.id)
+    assert spec.parameters.seed == 7
+    runner = CreationGeneration(projects, configs)
+    item, = runner.precheck(snapshot, (spec.id,))['items']
+    assert item['ready'], item['issues']

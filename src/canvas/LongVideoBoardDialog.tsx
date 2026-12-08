@@ -5,7 +5,15 @@ import type { LongVideoBoardCreateInput } from "../contracts/generated.ts";
 import { RULE_FACTS } from "../contracts/ruleFacts.generated.ts";
 import { useI18n } from "../i18n/I18nProvider";
 import { CanvasIcon } from "./CanvasIcon";
-import { boardRowLimit, boardSeconds } from "./longVideoBoard.ts";
+import {
+  boardRatios,
+  boardRowLimit,
+  boardSeconds,
+  boardVideoModels,
+  defaultWorkflow,
+  parseSeed,
+  type BoardWorkflow,
+} from "./longVideoBoard.ts";
 import type { CanvasNode } from "./model";
 import "./long-video-board.css";
 
@@ -18,7 +26,8 @@ interface Row {
 
 const row = (): Row => ({ key: crypto.randomUUID(), videoPrompt: "", imagePrompt: "" });
 
-/** Lays out a new long-video board: one row per hop, its final node referencing the selected clips. */
+/** Lays out a new long-video board: one row per hop, its final node referencing the selected clips.
+ * The workflow picks the video model: full reference (storyboard images and clips) or text only. */
 export function LongVideoBoardDialog({
   models,
   references,
@@ -32,14 +41,26 @@ export function LongVideoBoardDialog({
 }) {
   const { t, locale } = useI18n();
   const dialog = useRef<HTMLDialogElement>(null);
-  const videoModels = models.filter((model) => model.kind === "video" && model.protocol === "h3_long_video");
+  const [workflow, setWorkflow] = useState<BoardWorkflow>(() => defaultWorkflow(models, references.length > 0));
+  const textOnly = workflow === "t2va";
+  const videoModels = boardVideoModels(models, workflow);
   const imageModels = models.filter((model) => model.kind === "image" && isGenerationModel(model));
   const [title, setTitle] = useState(() => t("canvas.workspace.longVideoBoard.defaultName"));
   const [videoModel, setVideoModel] = useState(videoModels[0]?.id ?? "");
   const [imageModel, setImageModel] = useState("");
   const [ratio, setRatio] = useState<Ratio>(RULE_FACTS.h3LongVideoRatios[0]);
+  const [seedText, setSeedText] = useState("");
   const [character, setCharacter] = useState("");
   const [rows, setRows] = useState<Row[]>(() => [row()]);
+  const ratios = boardRatios(videoModels.find((model) => model.id === videoModel));
+  const seed = parseSeed(seedText);
+  const chooseWorkflow = (next: BoardWorkflow) => {
+    const candidates = boardVideoModels(models, next);
+    const allowed = boardRatios(candidates[0]);
+    setWorkflow(next);
+    setVideoModel(candidates[0]?.id ?? "");
+    if (!allowed.includes(ratio)) setRatio(allowed[0] ?? RULE_FACTS.h3LongVideoRatios[0]);
+  };
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -47,21 +68,26 @@ export function LongVideoBoardDialog({
     element.showModal();
     return () => element.close();
   }, []);
-  const videos = references.filter((node) => node.type === "video");
-  const audios = references.filter((node) => node.type === "audio");
+  // A text-only board sends no references; its hops have the image-only lengths.
+  const used = textOnly ? [] : references;
+  const videos = used.filter((node) => node.type === "video");
+  const audios = used.filter((node) => node.type === "audio");
   const hasVideo = videos.length > 0;
   const limit = boardRowLimit(hasVideo);
   const tooManyReferences = videos.length > 1 || audios.length > 3;
-  const needsImageModel = Boolean(character.trim() || rows.some((value) => value.imagePrompt.trim()));
+  const needsImageModel = !textOnly && Boolean(character.trim() || rows.some((value) => value.imagePrompt.trim()));
+  const names = references.map((node) => node.data.title).join(t("canvas.workspace.longVideoBoard.separator"));
   const issue = !videoModels.length
-    ? t("canvas.workspace.longVideoBoard.noVideoModel")
+    ? t(textOnly ? "canvas.workspace.longVideoBoard.noT2vaModel" : "canvas.workspace.longVideoBoard.noVideoModel")
     : tooManyReferences
       ? t("canvas.workspace.longVideoBoard.referencesTooMany")
       : rows.length > limit
         ? t("canvas.workspace.longVideoBoard.limit", { limit })
         : needsImageModel && !imageModel
           ? t("canvas.workspace.longVideoBoard.imageModelRequired")
-          : "";
+          : seed === null
+            ? t("canvas.workspace.longVideoBoard.seedInvalid", { max: RULE_FACTS.h3LongVideoSeedLimit - 1 })
+            : "";
   const ready = !issue && Boolean(title.trim() && videoModel) && rows.every((value) => value.videoPrompt.trim());
   const update = (key: string, patch: Partial<Row>) =>
     setRows((current) => current.map((value) => (value.key === key ? { ...value, ...patch } : value)));
@@ -93,11 +119,12 @@ export function LongVideoBoardDialog({
               videoModelConfigId: videoModel,
               imageModelConfigId: needsImageModel ? imageModel : null,
               aspectRatio: ratio,
-              characterPrompt: character.trim() || null,
-              referenceItemIds: references.map((node) => node.id),
+              characterPrompt: textOnly ? null : character.trim() || null,
+              referenceItemIds: used.map((node) => node.id),
+              ...(seed !== undefined && seed !== null ? { seed } : {}),
               rows: rows.map((value) => ({
                 videoPrompt: value.videoPrompt.trim(),
-                imagePrompt: value.imagePrompt.trim() || null,
+                imagePrompt: textOnly ? null : value.imagePrompt.trim() || null,
               })),
               locale,
             });
@@ -109,6 +136,30 @@ export function LongVideoBoardDialog({
         }}
       >
         <h2 id="long-video-board-dialog-title">{t("canvas.menu.newLongVideoBoard")}</h2>
+        <fieldset className="cw-long-video-workflow" disabled={busy}>
+          <legend>{t("canvas.workspace.longVideoBoard.workflow")}</legend>
+          {(["ref2va", "t2va"] as const).map((value) => (
+            <label key={value} className={workflow === value ? "cw-is-active" : undefined}>
+              <input
+                type="radio"
+                name="long-video-board-workflow"
+                value={value}
+                checked={workflow === value}
+                onChange={() => chooseWorkflow(value)}
+              />
+              <span>
+                <strong>
+                  {t(value === "t2va" ? "canvas.workspace.longVideoBoard.workflowT2va" : "canvas.workspace.longVideoBoard.workflowRef2va")}
+                </strong>
+                <small>
+                  {t(value === "t2va"
+                    ? "canvas.workspace.longVideoBoard.workflowT2vaHint"
+                    : "canvas.workspace.longVideoBoard.workflowRef2vaHint")}
+                </small>
+              </span>
+            </label>
+          ))}
+        </fieldset>
         <label htmlFor="long-video-board-title">{t("canvas.workspace.longVideoBoard.name")}</label>
         <input
           id="long-video-board-title"
@@ -127,22 +178,36 @@ export function LongVideoBoardDialog({
               ))}
             </select>
           </div>
+          {!textOnly && (
+            <div>
+              <label htmlFor="long-video-board-image-model">{t("canvas.workspace.longVideoBoard.imageModel")}</label>
+              <select id="long-video-board-image-model" value={imageModel} disabled={busy} onChange={(event) => setImageModel(event.target.value)}>
+                <option value="">{t("canvas.workspace.longVideoBoard.imageModelNone")}</option>
+                {imageModels.map((model) => (
+                  <option key={model.id} value={model.id}>{modelLabel(model)}</option>
+                ))}
+              </select>
+            </div>
+          )}
           <div>
-            <label htmlFor="long-video-board-image-model">{t("canvas.workspace.longVideoBoard.imageModel")}</label>
-            <select id="long-video-board-image-model" value={imageModel} disabled={busy} onChange={(event) => setImageModel(event.target.value)}>
-              <option value="">{t("canvas.workspace.longVideoBoard.imageModelNone")}</option>
-              {imageModels.map((model) => (
-                <option key={model.id} value={model.id}>{modelLabel(model)}</option>
+            <label htmlFor="long-video-board-ratio">{t("canvas.workspace.longVideoBoard.ratio")}</label>
+            <select id="long-video-board-ratio" value={ratio} disabled={busy} onChange={(event) => setRatio(event.target.value as Ratio)}>
+              {ratios.map((value) => (
+                <option key={value} value={value}>{value}</option>
               ))}
             </select>
           </div>
           <div>
-            <label htmlFor="long-video-board-ratio">{t("canvas.workspace.longVideoBoard.ratio")}</label>
-            <select id="long-video-board-ratio" value={ratio} disabled={busy} onChange={(event) => setRatio(event.target.value as Ratio)}>
-              {RULE_FACTS.h3LongVideoRatios.map((value) => (
-                <option key={value} value={value}>{value}</option>
-              ))}
-            </select>
+            <label htmlFor="long-video-board-seed">{t("canvas.workspace.longVideoBoard.seed")}</label>
+            <input
+              id="long-video-board-seed"
+              inputMode="numeric"
+              autoComplete="off"
+              disabled={busy}
+              placeholder={t("canvas.workspace.longVideoBoard.seedPlaceholder")}
+              value={seedText}
+              onChange={(event) => setSeedText(event.target.value)}
+            />
           </div>
         </div>
         <fieldset className="cw-long-video-dialog-rows" disabled={busy}>
@@ -168,12 +233,14 @@ export function LongVideoBoardDialog({
                 value={value.videoPrompt}
                 onChange={(event) => update(value.key, { videoPrompt: event.target.value })}
               />
-              <input
-                aria-label={t("canvas.workspace.longVideoBoard.imagePromptRow", { n: index + 1 })}
-                placeholder={t("canvas.workspace.longVideoBoard.imagePrompt")}
-                value={value.imagePrompt}
-                onChange={(event) => update(value.key, { imagePrompt: event.target.value })}
-              />
+              {!textOnly && (
+                <input
+                  aria-label={t("canvas.workspace.longVideoBoard.imagePromptRow", { n: index + 1 })}
+                  placeholder={t("canvas.workspace.longVideoBoard.imagePrompt")}
+                  value={value.imagePrompt}
+                  onChange={(event) => update(value.key, { imagePrompt: event.target.value })}
+                />
+              )}
             </div>
           ))}
           <button
@@ -186,21 +253,27 @@ export function LongVideoBoardDialog({
             {t("canvas.workspace.longVideoBoard.addRow")}
           </button>
         </fieldset>
-        <label htmlFor="long-video-board-character">{t("canvas.workspace.longVideoBoard.character")}</label>
-        <textarea
-          id="long-video-board-character"
-          rows={2}
-          disabled={busy}
-          value={character}
-          onChange={(event) => setCharacter(event.target.value)}
-        />
-        <p>
-          {references.length
-            ? t("canvas.workspace.longVideoBoard.references", {
-                names: references.map((node) => node.data.title).join(t("canvas.workspace.longVideoBoard.separator")),
-              })
-            : t("canvas.workspace.longVideoBoard.referencesNone")}
-        </p>
+        {!textOnly && (
+          <>
+            <label htmlFor="long-video-board-character">{t("canvas.workspace.longVideoBoard.character")}</label>
+            <textarea
+              id="long-video-board-character"
+              rows={2}
+              disabled={busy}
+              value={character}
+              onChange={(event) => setCharacter(event.target.value)}
+            />
+          </>
+        )}
+        {textOnly ? (
+          references.length > 0 && <p>{t("canvas.workspace.longVideoBoard.referencesUnused", { names })}</p>
+        ) : (
+          <p>
+            {references.length
+              ? t("canvas.workspace.longVideoBoard.references", { names })
+              : t("canvas.workspace.longVideoBoard.referencesNone")}
+          </p>
+        )}
         <p className="cw-long-video-dialog-total" role="status">
           {t("canvas.workspace.longVideoBoard.total", { seconds: boardSeconds(rows.length, hasVideo).toFixed(1) })}
           {" · "}

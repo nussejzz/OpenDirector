@@ -973,6 +973,7 @@ export interface LongVideoBoardCreateInput extends ContractInput {
   readonly aspectRatio?: "16:9" | "9:16" | "1:1" | "4:3" | "3:4" | "21:9";
   readonly characterPrompt?: string | null;
   readonly referenceItemIds?: ReadonlyArray<string>;
+  readonly seed?: number | null;
   readonly rows: ReadonlyArray<LongVideoBoardRowInput>;
   readonly position?: PointInput | null;
   readonly locale?: "zh-CN" | "en-US";
@@ -3110,6 +3111,7 @@ export interface LongVideoBoardCreate extends Contract {
   readonly aspectRatio: "16:9" | "9:16" | "1:1" | "4:3" | "3:4" | "21:9";
   readonly characterPrompt: string | null;
   readonly referenceItemIds: ReadonlyArray<string>;
+  readonly seed?: number | null;
   readonly rows: ReadonlyArray<LongVideoBoardRow>;
   readonly position: Point | null;
   readonly locale: "zh-CN" | "en-US";

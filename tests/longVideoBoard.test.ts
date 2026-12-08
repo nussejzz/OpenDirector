@@ -14,6 +14,9 @@ import {
   containsBoardVideo,
   hopNotes,
   hopScopes,
+  boardRatios,
+  boardVideoModels,
+  defaultWorkflow,
   longVideoMarker,
   parseSeed,
   runOptions,
@@ -240,6 +243,25 @@ test("seam badges follow the result the final node shows", () => {
   assert.deepEqual(badges.get(finalId!), { revision: 2, status: "review" });
   assert.deepEqual(badges.get(hop0!), { revision: 2, status: "review", head: null, tail: "review" });
   assert.deepEqual(badges.get(hop1!), { revision: 2, status: "review", head: "review", tail: null });
+});
+
+test("a board's workflow follows the long-video models that are set up", () => {
+  const model = (profile: string, aspectRatios?: string[]) => ({ kind: "video" as const, protocol: "h3_long_video" as const,
+    inputRules: { profile, allowedKinds: ["text"], maxImages: 0, maxVideos: 0, maxAudios: 0, videoModes: ["reference" as const],
+      aspectRatios } });
+  const ref2va = model("h3-long-video", ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"]);
+  const t2va = model("h3-long-video-t2va", ["16:9", "9:16", "1:1"]);
+  const image = { ...model("h3-long-video"), kind: "image" as const };
+  assert.deepEqual(boardVideoModels([ref2va, t2va, image], "ref2va"), [ref2va]);
+  assert.deepEqual(boardVideoModels([ref2va, t2va, image], "t2va"), [t2va]);
+  assert.equal(defaultWorkflow([ref2va, t2va], false), "ref2va");
+  assert.equal(defaultWorkflow([t2va], false), "t2va");
+  // Selected clips only make sense for the full-reference workflow.
+  assert.equal(defaultWorkflow([t2va], true), "ref2va");
+  assert.equal(defaultWorkflow([], false), "ref2va");
+  assert.deepEqual(boardRatios(t2va), ["16:9", "9:16", "1:1"]);
+  assert.deepEqual(boardRatios(ref2va), ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"]);
+  assert.deepEqual(boardRatios(undefined), ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"]);
 });
 
 test("a typed seed is a whole number below the service limit or empty", () => {

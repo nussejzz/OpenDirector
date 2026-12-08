@@ -150,6 +150,15 @@ export function boardRowLimit(hasVideo: boolean): number {
   return RULE_FACTS.h3LongVideoRowLimit[hasVideo ? "video" : "image"];
 }
 
+/** A typed long-video seed: undefined when cleared, null when it is not a whole number below the service limit. */
+export function parseSeed(text: string): number | undefined | null {
+  const value = text.trim();
+  if (!value) return undefined;
+  if (!/^\d{1,10}$/.test(value)) return null;
+  const seed = Number(value);
+  return seed < RULE_FACTS.h3LongVideoSeedLimit ? seed : null;
+}
+
 function worst(states: readonly SeamState[]): SeamState {
   return states.reduce<SeamState>((value, state) => RANK[state] > RANK[value] ? state : value, "match");
 }
@@ -236,3 +245,4 @@ export function boardVersionAction(version: Pick<LongVideoVersion, "inFinal"> | 
   if (current) return "current" as const;
   return version?.inFinal ? "apply" as const : "blocked" as const;
 }
+

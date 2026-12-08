@@ -540,6 +540,8 @@ export function serviceGenerationSettings(
       next.resolution = "auto";
   }
   next = serviceImageSettings(serviceAudioSettings(next, config), config);
+  // Only the H3 long-video models take a fixed seed.
+  if (next.seed !== undefined && config.protocol !== "h3_long_video") next.seed = undefined;
   if (modelChanged) {
     if (next.imagePreset === "product-views") next.imagePreset = "none";
     if (next.voiceSelection) {

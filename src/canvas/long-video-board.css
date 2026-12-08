@@ -222,3 +222,39 @@
 :root[data-theme="light"] .cw-long-video-dialog :is(.cw-long-video-dialog-row, select, textarea) {
   border-color: #d7dbe3;
 }
+
+.cw-seed-input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: #34353c;
+  color: #e1e2e8;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.cw-seed-input:focus-visible {
+  outline: none;
+  border-color: #9690b8;
+}
+.cw-seed-hint {
+  display: block;
+  margin-top: 6px;
+  color: #9295a3;
+  font-size: 11px;
+  line-height: 1.4;
+}
+:root[data-theme="light"] .cw-seed-input {
+  background: var(--cw-control-fill);
+  border-color: var(--cw-control-border);
+  color: var(--cw-control-fg);
+}
+:root[data-theme="light"] .cw-seed-input:focus-visible {
+  border-color: var(--cw-control-accent);
+}
+:root[data-theme="light"] .cw-seed-hint {
+  color: var(--cw-control-muted);
+}
+

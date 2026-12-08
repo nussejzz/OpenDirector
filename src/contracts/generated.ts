@@ -2054,6 +2054,7 @@ export interface VideoParametersInput extends ContractInput {
   readonly durationSeconds?: number | null;
   readonly aspectRatio?: string | null;
   readonly resolution?: string;
+  readonly seed?: number | null;
 }
 
 export interface VideoTrimInput extends ContractInput {
@@ -4189,6 +4190,7 @@ export interface VideoParameters extends Contract {
   readonly durationSeconds: number | null;
   readonly aspectRatio: string | null;
   readonly resolution: string;
+  readonly seed?: number | null;
 }
 
 export interface VideoTrim extends Contract {

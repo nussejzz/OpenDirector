@@ -894,6 +894,7 @@ export class CreationProjection {
                       spec.parameters.resolution === "auto"
                         ? "auto"
                         : spec.parameters.resolution,
+                    seed: spec.parameters.seed ?? undefined,
                     frameSlotsInitialized: true,
                   }
                 : {}),
@@ -1186,6 +1187,7 @@ export class CreationProjection {
               settings?.resolution === "auto"
                 ? "auto"
                 : (settings?.resolution ?? "auto"),
+            ...(settings?.seed != null ? { seed: settings.seed } : {}),
           },
         };
       }

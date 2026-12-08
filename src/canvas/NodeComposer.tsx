@@ -83,6 +83,7 @@ import {
   type GenerationReferenceControls,
 } from "./GenerationReferenceEditor";
 import "./nodes.css";
+import "./long-video-board.css";
 import {
   frameImageLimitIssue,
   frameImageLimitMessage,
@@ -92,6 +93,7 @@ import {
   hopNotes,
   hopScopes,
   hopSeconds,
+  parseSeed,
   runOptions,
   type LongVideoRow,
   type LongVideoRunOptions,
@@ -212,6 +214,7 @@ export function NodeComposer({
     null,
   );
   const presetHintId = useId();
+  const seedId = useId();
   const presetHintElement = useRef<HTMLDivElement>(null);
   const presetHintEnabled = selectedNode?.type === "image" && !running && !optimizing;
   const presetValue = selectedNode?.type === "image"
@@ -521,6 +524,8 @@ export function NodeComposer({
           )
         : [];
   const hasDurationPicker = !longVideoRow && (supportsControl || durationValues.length > 0);
+  // A long-video node fixes its seed here; a board row keeps or replaces its hop's seed when it runs.
+  const fixesSeed = backend && mode === "video" && config?.protocol === "h3_long_video" && !longVideoRow;
   // A text-only service with a single mode has no input layout to choose.
   const choosesVideoMode = !(backend && serviceModes.length === 1 &&
     config?.inputRules.allowedKinds.every((kind) => kind === "text"));
@@ -1897,6 +1902,31 @@ export function NodeComposer({
               )}
             </div>
           </div>
+          {fixesSeed && (
+            <div className="cw-parameter-section">
+              <label className="cw-field-label" htmlFor={seedId}>
+                {t("generation.field.seed")}
+              </label>
+              <input
+                id={seedId}
+                className="cw-seed-input"
+                type="text"
+                inputMode="numeric"
+                autoComplete="off"
+                placeholder={t("generation.field.seedRandom")}
+                value={settings.seed ?? ""}
+                disabled={running || optimizing}
+                aria-describedby={`${seedId}-hint`}
+                onChange={(event) => {
+                  const seed = parseSeed(event.target.value);
+                  if (seed !== null) updateSettings({ seed });
+                }}
+              />
+              <small id={`${seedId}-hint`} className="cw-seed-hint">
+                {t("generation.field.seedHint")}
+              </small>
+            </div>
+          )}
           {mode === "video" &&
             (!backend ||
               config?.protocol === "volcengine" ||

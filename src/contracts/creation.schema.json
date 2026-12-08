@@ -19835,6 +19835,21 @@
             "pattern": "^(?:auto|[A-Z0-9][A-Z0-9_.-]{0,23})$",
             "title": "Resolution",
             "type": "string"
+          },
+          "seed": {
+            "anyOf": [
+              {
+                "exclusiveMaximum": 1073741824,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fixed random seed of every run; only the H3 long-video models take one. A long-video board's final node fixes it for each new run of the whole video. Omit it to draw a new seed for every run.",
+            "title": "Seed"
           }
         },
         "title": "VideoParameters",
@@ -41370,6 +41385,21 @@
             "pattern": "^(?:auto|[A-Z0-9][A-Z0-9_.-]{0,23})$",
             "title": "Resolution",
             "type": "string"
+          },
+          "seed": {
+            "anyOf": [
+              {
+                "exclusiveMaximum": 1073741824,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fixed random seed of every run; only the H3 long-video models take one. A long-video board's final node fixes it for each new run of the whole video. Omit it to draw a new seed for every run.",
+            "title": "Seed"
           }
         },
         "required": [

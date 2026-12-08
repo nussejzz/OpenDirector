@@ -65,6 +65,7 @@ const SETTINGS_KEYS = [
   "imagePreset",
   "faceEmphasis",
   "imageQuality",
+  "seed",
   "modelConfigId",
 ] as const;
 
@@ -187,6 +188,8 @@ export function isGenerationSettings(
       value.imageQuality === "low" ||
       value.imageQuality === "medium" ||
       value.imageQuality === "high") &&
+    (value.seed === undefined ||
+      (Number.isSafeInteger(value.seed) && (value.seed as number) >= 0)) &&
     (value.modelConfigId === undefined || nonempty(value.modelConfigId))
   );
 }

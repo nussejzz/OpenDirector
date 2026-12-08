@@ -68,7 +68,8 @@ export const RULE_FACTS = {
     "4:3",
     "3:4",
     "21:9"
-  ]
+  ],
+  "h3LongVideoSeedLimit": 1073741824
 } as const;
 
 function unique(values: readonly string[]): string[] {

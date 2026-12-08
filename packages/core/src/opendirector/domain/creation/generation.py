@@ -14,7 +14,7 @@ from opendirector.domain.generation import GenerationFailure, ResultCheck
 from opendirector.domain.h3_long_video import H3_LONG_VIDEO_PROFILES
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.rule_facts import (
-    CONTROL_VIDEO_SECONDS, FASTH3_MEDIA_REFERENCE_LIMIT, FRAME_IMAGE_LIMIT, KEYFRAME_FPS, keyframe_frame, LONG_VIDEO_SECONDS_MAX, LYRICS_MAX_LENGTH, MAX_REFERENCES,
+    CONTROL_VIDEO_SECONDS, FASTH3_MEDIA_REFERENCE_LIMIT, FRAME_IMAGE_LIMIT, KEYFRAME_FPS, keyframe_frame, LONG_VIDEO_SECONDS_MAX, LONG_VIDEO_SEED_LIMIT, LYRICS_MAX_LENGTH, MAX_REFERENCES,
     MUSIC_SECONDS_INITIAL, MUSIC_SECONDS_MAX, MUSIC_SECONDS_MIN, PROMPT_MAX_LENGTH,
     REFERENCE_MEDIA_SECONDS, STORED_VOICE_PATTERN, TEXT_DEFAULT_MAX_TOKENS, TEXT_MAX_TOKENS, VIDEO_SECONDS_MAX,
     duration_matches, effective_video_mode, generate_audio_options, prompt_optional_with_media,
@@ -48,6 +48,10 @@ class VideoParameters(Contract):
     durationSeconds: Annotated[float, Field(strict=True, ge=1, le=LONG_VIDEO_SECONDS_MAX)] | None = Field(default=None, description='Duration in seconds; fractional values require model inputRules.fractionalDuration. Generated frames may be aligned by the model. Only the long-video continuation service exceeds 60 seconds.')
     aspectRatio: str | None = Field(default=None, pattern=r'^[1-9]\d?:[1-9]\d?$', description='Output width-to-height ratio.')
     resolution: str = Field(default='auto', pattern=r'^(?:auto|[A-Z0-9][A-Z0-9_.-]{0,23})$', description='Requested output resolution.')
+    seed: Annotated[int, Field(strict=True, ge=0, lt=LONG_VIDEO_SEED_LIMIT)] | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+        description="Fixed random seed of every run; only the H3 long-video models take one. A long-video board's final node "
+                    'fixes it for each new run of the whole video. Omit it to draw a new seed for every run.')
 
 
 # Music models count audio frames at 25 per second, between 200 and 9000 frames.
@@ -668,6 +672,8 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
     long_video = rules.profile in H3_LONG_VIDEO_PROFILES.values()
     if params.durationSeconds is not None and params.durationSeconds > VIDEO_SECONDS_MAX and not long_video:
         raise ValueError(f'视频时长不能超过 {VIDEO_SECONDS_MAX} 秒。')
+    if params.seed is not None and not long_video:
+        raise ValueError('只有 H3 长视频模型可以固定随机种子，请清空种子或改用长视频模型。')
     caps = rules.videoCapabilities
     if caps and params.durationSeconds is not None and params.videoMode != 'control':
         choices = [output for output in caps.outputs if params.resolution == 'auto' or output.resolution == params.resolution]

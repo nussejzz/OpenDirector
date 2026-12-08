@@ -135,6 +135,9 @@ export const generation = {
   "generation.quality.medium": "Medium",
   "generation.quality.high": "High",
   "generation.field.count": "Count",
+  "generation.field.seed": "Seed",
+  "generation.field.seedRandom": "New each run",
+  "generation.field.seedHint": "Every run of the whole video starts from this seed; hop k uses seed + 10007·k. Leave it empty for a new seed each run.",
   "generation.field.audio": "Generate audio",
   "generation.field.audioPending":
     "Request audio (service support unconfirmed)",

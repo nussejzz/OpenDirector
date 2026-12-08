@@ -49,6 +49,32 @@ const cases = [
     expected: { durationSeconds: 5, generateAudio: true },
   },
   {
+    kind: "video",
+    parameters: {
+      videoMode: "first_frame",
+      durationSeconds: 32.8,
+      aspectRatio: "9:16",
+      resolution: "auto",
+      generateAudio: false,
+      seed: 11602951,
+    },
+    patch: { durationSeconds: 40 },
+    expected: { durationSeconds: 40, seed: 11602951 },
+  },
+  {
+    kind: "video",
+    parameters: {
+      videoMode: "first_frame",
+      durationSeconds: 32.8,
+      aspectRatio: "9:16",
+      resolution: "auto",
+      generateAudio: false,
+      seed: 11602951,
+    },
+    patch: { seed: undefined },
+    expected: { seed: undefined },
+  },
+  {
     kind: "audio",
     parameters: {
       voice: "voice-1",
@@ -410,4 +436,23 @@ test("official H3 derives frame slots and output ratios from model capabilities"
   assert.match(backendBlocker(settings, [first], [config])!, /尾帧素材/);
   const local = { ...config, inputRules: { ...config.inputRules, frameRoles: null } };
   assert.match(backendBlocker(settings, [first, last], [local])!, /只支持首帧/);
+});
+
+test("only a long-video model keeps a fixed seed", () => {
+  const config = (protocol: ModelConfig["protocol"]): ModelConfig => ({
+    id: crypto.randomUUID(),
+    kind: "video",
+    url: "http://127.0.0.1:7860",
+    modelId: protocol === "h3_long_video" ? "t2va-long" : "plain-video",
+    connectionType: "self_hosted",
+    protocol,
+    authMode: "none",
+    inputRules: { profile: protocol === "h3_long_video" ? "h3-long-video-t2va" : "standard-video", allowedKinds: ["text"],
+      maxImages: 0, maxVideos: 0, maxAudios: 0, videoModes: ["reference"] },
+  });
+  const settings = { ...generationDefaults("video"), prompt: "夜市", seed: 7 };
+  const long = config("h3_long_video");
+  assert.equal(serviceGenerationSettings({ ...settings, modelConfigId: long.id }, long).seed, 7);
+  const plain = config("vllm_omni");
+  assert.equal(serviceGenerationSettings({ ...settings, modelConfigId: plain.id }, plain, [], true).seed, undefined);
 });

@@ -14,7 +14,7 @@ import re
 
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.rule_facts import (LONG_VIDEO_FPS, LONG_VIDEO_HOP_FRAMES, LONG_VIDEO_RATIOS, LONG_VIDEO_ROW_LIMIT,
-                                            LONG_VIDEO_SECONDS_MAX, LONG_VIDEO_T2VA_RATIOS)
+                                            LONG_VIDEO_SECONDS_MAX, LONG_VIDEO_SEED_LIMIT, LONG_VIDEO_T2VA_RATIOS)
 
 H3_LONG_VIDEO_MODEL = 'ref2va-long'
 H3_LONG_VIDEO_T2VA_MODEL = 't2va-long'
@@ -30,8 +30,7 @@ H3_LONG_VIDEO_JOB_SECONDS = (5, LONG_VIDEO_SECONDS_MAX)
 H3_LONG_VIDEO_RESULT_BYTES = 512 * 1024 * 1024
 H3_LONG_VIDEO_DEFAULT_SECONDS = 30
 H3_LONG_VIDEO_DURATION_STOPS = (4, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240, LONG_VIDEO_SECONDS_MAX)
-# The service offsets each hop's seed by 10007·k and each re-roll by 1000003·r.
-H3_LONG_VIDEO_SEED_LIMIT = 2 ** 30
+H3_LONG_VIDEO_SEED_LIMIT = LONG_VIDEO_SEED_LIMIT
 STORYBOARD_TYPES = ('single', 'segments', 'storyboard')
 # Keys that only a storyboard uses: JSON carrying them must parse as one.
 STORYBOARD_KEYS = {'segments', 'storyboard', 'scenes'}
@@ -220,7 +219,10 @@ def _check_intent(config, intent):
 
 
 def h3_long_video_parameters(config, intent, prompt, seed, *, has_video=False):
-    """Fix one job's request: total length, canvas ratio and seed."""
+    """Fix one job's request: total length, canvas ratio and seed.
+
+    The seed is the pasted request's, then the node's fixed seed, then the one drawn for this job.
+    """
     model = config['modelId']
     caps = _check_intent(config, intent)
     request = parse_storyboard(prompt)
@@ -242,8 +244,9 @@ def h3_long_video_parameters(config, intent, prompt, seed, *, has_video=False):
                            422, code='h3_long_video_output')
     # A pasted service request reproduces itself: its seed and ratio replace the node's.
     ratio = long_video_ratio(model, request['aspectRatio'] or intent.get('aspectRatio'))
-    seed = request['seed'] if request['seed'] is not None else seed % H3_LONG_VIDEO_SEED_LIMIT
-    return dict(duration=seconds, aspect_ratio=ratio, resolution=H3_LONG_VIDEO_RESOLUTION, seed=seed,
+    fixed = request['seed'] if request['seed'] is not None else intent.get('seed')
+    return dict(duration=seconds, aspect_ratio=ratio, resolution=H3_LONG_VIDEO_RESOLUTION,
+                seed=fixed if fixed is not None else seed % H3_LONG_VIDEO_SEED_LIMIT,
                 storyboard_type=request['storyboard']['type'])
 
 
@@ -305,7 +308,8 @@ def board_parameters(config, intent, seeded, seed):
         return dict(duration=row_seconds(hop['index'], hop['hasVideo']), aspect_ratio=ratio,
                     resolution=H3_LONG_VIDEO_RESOLUTION, hop=hop)
     board = seeded['board']
-    # A re-roll continues the service job, which keeps the seed it was created with.
-    seed = board['seed'] if board.get('seed') is not None else seed % H3_LONG_VIDEO_SEED_LIMIT
+    # A re-roll continues the service job, which keeps the seed it was created with;
+    # a new service job takes the final node's fixed seed when it has one.
+    seed = next((value for value in (board.get('seed'), intent.get('seed')) if value is not None), seed % H3_LONG_VIDEO_SEED_LIMIT)
     return dict(duration=board_seconds(board['count'], board['hasVideo']), aspect_ratio=ratio,
                 resolution=H3_LONG_VIDEO_RESOLUTION, seed=seed, storyboard_type='segments', board={**board, 'seed': seed})

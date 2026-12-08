@@ -626,6 +626,28 @@ def test_text_only_parameters_pick_a_canvas_and_keep_the_single_request_lengths(
         assert error.value.code == code, intent
 
 
+def test_a_node_seed_is_fixed_unless_a_pasted_request_names_its_own():
+    request = json.dumps({'storyboard': {'type': 'segments', 'segments': [{'duration': 6, 'prompt': 'a'}]}, 'seed': 3})
+    for config in (CONFIG, T2VA_CONFIG):
+        assert h3_long_video_parameters(config, {'seed': 11602951}, '柴犬', 99)['seed'] == 11602951
+        assert h3_long_video_parameters(config, {'seed': 11602951}, request, 99)['seed'] == 3
+        assert h3_long_video_parameters(config, {}, '柴犬', 99)['seed'] == 99
+
+
+def test_only_long_video_models_take_a_fixed_seed(tmp_path):
+    project = new_project(tmp_path)
+    configs = ModelConfigs(tmp_path)
+    runner = CreationGeneration(project[0], configs)
+    plain = configs.save('video', 'http://127.0.0.1:8190/v1', 'plain-video', '', connection_type='self_hosted',
+                         protocol='vllm_omni', video_adapter='standard')
+    receipt = runner.prepare(command(project, plain, parameters={'videoMode': 'first_frame', 'seed': 5}), session=project[2])
+    assert receipt.status == 'rejected' and '固定随机种子' in receipt.issues[0].message
+    value, _, _ = prepared(runner, project, saved_t2va(configs), parameters={'videoMode': 'reference', 'seed': 5})
+    assert value['parameters']['seed'] == 5 and value['parameters']['aspect_ratio'] == '16:9'
+    with pytest.raises(ValueError):
+        command(project, plain, parameters={'videoMode': 'first_frame', 'seed': H3_LONG_VIDEO_SEED_LIMIT})
+
+
 def test_text_only_jobs_send_text_and_no_media(media):
     project, store, assets = media
     adapter = H3LongVideoGeneration(store)

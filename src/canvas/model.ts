@@ -93,6 +93,8 @@ one), a catalog preset used as a prompt skill, or the
   /** The preset's alternate framing; only meaningful for presets offering it. */
   faceEmphasis?: boolean;
   imageQuality?: ImageParameters["quality"];
+  /** H3 long-video models: the seed every run of this node starts from; unset draws a new one each run. */
+  seed?: number;
   /** A model configured in the local API; catalog models leave it unset. */
   modelConfigId?: string;
 }

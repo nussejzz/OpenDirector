@@ -3,6 +3,8 @@ import test from "node:test";
 import type { CanvasItem, Job, ProjectSnapshot, ResultVersion } from "../src/contracts/generated.ts";
 import { createDocument, createNode, type CanvasDocument, type CanvasNode } from "../src/canvas/model.ts";
 import { copySelection, pasteFragment } from "../src/canvas/operations.ts";
+import { copyGenerationSettings, isGenerationSettings, sameGenerationSettings } from "../src/canvas/dataBoundary.ts";
+import { generationDefaults } from "../src/canvas/generationCatalog.ts";
 import {
   boardMemberOf,
   boardRowLimit,
@@ -13,6 +15,7 @@ import {
   hopNotes,
   hopScopes,
   longVideoMarker,
+  parseSeed,
   runOptions,
   seamBadges,
   seamStatusFor,
@@ -237,4 +240,23 @@ test("seam badges follow the result the final node shows", () => {
   assert.deepEqual(badges.get(finalId!), { revision: 2, status: "review" });
   assert.deepEqual(badges.get(hop0!), { revision: 2, status: "review", head: null, tail: "review" });
   assert.deepEqual(badges.get(hop1!), { revision: 2, status: "review", head: "review", tail: null });
+});
+
+test("a typed seed is a whole number below the service limit or empty", () => {
+  assert.equal(parseSeed(""), undefined);
+  assert.equal(parseSeed("  "), undefined);
+  assert.equal(parseSeed(" 11602951 "), 11602951);
+  assert.equal(parseSeed("0"), 0);
+  assert.equal(parseSeed("1073741823"), 1073741823);
+  for (const text of ["1073741824", "-1", "3.5", "1e3", "abc"]) assert.equal(parseSeed(text), null, text);
+});
+
+test("a node's fixed seed survives copying and is detected for saving", () => {
+  const settings = { ...generationDefaults("video"), seed: 11602951 };
+  const copy = copyGenerationSettings(settings);
+  assert.equal(copy.seed, 11602951);
+  assert.equal(isGenerationSettings(copy), true);
+  assert.equal(sameGenerationSettings(copy, { ...copy, seed: 42 }), false);
+  assert.equal(sameGenerationSettings(copy, { ...copy, seed: undefined }), false);
+  for (const seed of [-1, 1.5, Number.NaN]) assert.equal(isGenerationSettings({ ...copy, seed }), false, String(seed));
 });

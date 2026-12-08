@@ -67,6 +67,8 @@ LONG_VIDEO_ROW_LIMIT = {kind: 1 + (LONG_VIDEO_SECONDS_MAX * LONG_VIDEO_FPS - fir
                         for kind, (first, step) in LONG_VIDEO_HOP_FRAMES.items()}
 # The text-only long-video model renders these canvases only; its hops have the image-only lengths.
 LONG_VIDEO_T2VA_RATIOS = ('16:9', '9:16', '1:1')
+# The service offsets each hop's seed by 10007·k and each re-roll by 1000003·r, so a job's seed stays below 2^30.
+LONG_VIDEO_SEED_LIMIT = 2 ** 30
 # Identifiers sent to a speech adapter. Stored specs may also keep a Unicode
 # display name; that contract pattern is STORED_VOICE_PATTERN and is not a
 # JavaScript \\w check.
@@ -109,6 +111,7 @@ def facts_payload():
         'h3LongVideoHopFrames': {kind: list(frames) for kind, frames in LONG_VIDEO_HOP_FRAMES.items()},
         'h3LongVideoRowLimit': LONG_VIDEO_ROW_LIMIT,
         'h3LongVideoRatios': list(LONG_VIDEO_RATIOS),
+        'h3LongVideoSeedLimit': LONG_VIDEO_SEED_LIMIT,
     }
 
 

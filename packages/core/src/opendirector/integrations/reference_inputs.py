@@ -318,13 +318,13 @@ def generation_references(store, task, config, *, complete=True, overrides=None)
         return (source_kind == 'video' and kind == 'video' and mode == 'continuation'
                 and roles_by_asset.get(str(meta['id']), ['continuation']) == ['continuation'])
 
-    def check_media_bytes():
-        if media_bytes > 100 * 1024 * 1024:
+    def check_media_bytes(size=0):
+        if media_bytes + size > 100 * 1024 * 1024:
             raise ProjectError('参考素材合计超过 100 MB，请缩小文件。', 413)
 
     def budgeted(listed):
         for asset_id, meta, source_kind in listed:
-            check_media_bytes()
+            check_media_bytes(0 if latent_source(meta, source_kind) else meta.get('size') or 0)
             yield ((None, meta, source_kind) if latent_source(meta, source_kind)
                    else next(references(store, task['projectId'], [asset_id], overrides)))
 

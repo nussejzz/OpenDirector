@@ -329,6 +329,32 @@ def test_native_h3_stops_reading_references_once_they_pass_100_mb():
     assert reads == ['first', 'second', 'voice']
 
 
+def test_native_h3_refuses_a_reference_larger_than_the_remaining_budget_before_reading_it():
+    clip = {'kind': 'video', 'type': 'video/mp4', 'durationMs': 3000}
+    for sizes, expected in [
+        ({'huge': 101 * 1024 * 1024}, []),
+        ({'first': 50 * 1024 * 1024, 'second': 50 * 1024 * 1024, 'voice': 1024}, ['first', 'second']),
+    ]:
+        assets = {key: {'name': f'{key}.wav', 'kind': 'audio', 'type': 'audio/wav', 'durationMs': 3000} if key == 'voice'
+                  else {'name': f'{key}.mp4', **clip} for key in sizes}
+        reads = []
+
+        class Store:
+            def asset_metadata(self, owner, key):
+                return {'id': key, 'fingerprint': '', 'size': sizes[key], **assets[key]}
+
+            def asset(self, owner, key):
+                reads.append(key)
+                return bytes(sizes[key]), {'id': key, 'fingerprint': '', 'size': sizes[key], **assets[key]}
+
+        task = {'kind': 'video', 'projectId': 'project', 'prompt': '沿视频 1 的路线登上灯塔', 'videoMode': 'reference',
+                'referenceIds': list(sizes), 'parameters': {}}
+        with pytest.raises(ProjectError, match='100 MB') as failure:
+            generation_references(Store(), task, H3)
+        assert failure.value.status == 413
+        assert reads == expected
+
+
 def test_fasth3_preflight_checks_imported_reference_image_geometry(tmp_path_factory):
     for size, error_code in [
         ((250, 450), 'reference_image_too_small'), ((256, 450), None), ((256, 800), 'reference_invalid'),

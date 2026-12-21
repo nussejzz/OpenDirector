@@ -13,6 +13,7 @@ from opendirector.domain.rule_facts import (
     SEED_AUDIO_REFERENCE_TOTAL_MS, TEXT_REFERENCE_BYTES, keyframe_frame,
 )
 from opendirector.domain.projects import ProjectError
+from opendirector.domain.providers.h3_weights import frozen_weights_id, video_weights_id
 from opendirector.domain.providers.video_capabilities import supports_h3_segments, unsupported_h3_segment
 from opendirector.domain.providers.minimax_image import validate_minimax_image_reference
 from opendirector.domain.references import project_content
@@ -260,6 +261,9 @@ def continuation_source(store, project_id, meta, config):
     if (source['kind'] != 'video' or source['status'] != 'succeeded' or not source.get('externalTaskId')
             or source['baseURL'].rstrip('/') != config['url'].rstrip('/') or source['model'] != config['modelId']):
         raise ProjectError(message, 409)
+    if frozen_weights_id(source.get('parameters')) != video_weights_id(config.get('videoWeights')):
+        raise ProjectError(f'“{meta["name"]}”不能接续：它由另一套 H3 权重生成，请改用生成它的连接，或重新生成上一段视频。', 409,
+                           code='h3_weights_continuation_mismatch')
     return source['externalTaskId']
 
 

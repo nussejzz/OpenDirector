@@ -1,0 +1,66 @@
+{
+  "schemaVersion": 1,
+  "command": {
+    "commandId": "4102e15a-ddd7-4b92-93f0-1694e8c9bfb0",
+    "projectId": "ae2e05f1-dac2-483d-8d2e-d53df0e81165",
+    "type": "project.create",
+    "expectedVersions": [],
+    "expectedPreview": null,
+    "payload": {
+      "name": "H3 weights baseline"
+    }
+  },
+  "previousHead": null,
+  "snapshot": {
+    "format": "opendirector-project",
+    "formatVersion": 2,
+    "project": {
+      "id": "ae2e05f1-dac2-483d-8d2e-d53df0e81165",
+      "revision": 1,
+      "name": "H3 weights baseline"
+    },
+    "assets": [],
+    "generationSpecs": [],
+    "references": [],
+    "canvasItems": [],
+    "editorDocuments": [],
+    "jobs": [],
+    "results": [],
+    "eventCursor": 1,
+    "undoClearedThrough": 0
+  },
+  "receipt": {
+    "commandId": "4102e15a-ddd7-4b92-93f0-1694e8c9bfb0",
+    "projectId": "ae2e05f1-dac2-483d-8d2e-d53df0e81165",
+    "inputFingerprint": "4b2d36a0be47ffea8c790a6a1ecac2404f6382b4690ad7c25272621fdf29aa55",
+    "status": "applied",
+    "changed": [
+      {
+        "objectType": "project",
+        "id": "ae2e05f1-dac2-483d-8d2e-d53df0e81165",
+        "revision": 1
+      }
+    ],
+    "jobIds": [],
+    "issues": [],
+    "eventCursor": 1
+  },
+  "event": {
+    "schemaVersion": 1,
+    "projectId": "ae2e05f1-dac2-483d-8d2e-d53df0e81165",
+    "cursor": 1,
+    "commandId": "4102e15a-ddd7-4b92-93f0-1694e8c9bfb0",
+    "source": "ui",
+    "changed": [
+      {
+        "version": {
+          "objectType": "project",
+          "id": "ae2e05f1-dac2-483d-8d2e-d53df0e81165",
+          "revision": 1
+        },
+        "change": "created"
+      }
+    ],
+    "jobIds": []
+  }
+}

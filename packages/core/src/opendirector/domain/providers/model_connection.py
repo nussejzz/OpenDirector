@@ -1,7 +1,10 @@
 """Connection fields for a model service, independent of stored configuration."""
+import hashlib
+import json
 from urllib.parse import urlsplit
 
 from opendirector.domain.projects import ProjectError
+from opendirector.domain.providers.h3_weights import frozen_weights_id, video_weights_id
 
 
 def connection_fields(kind, connection_type='api', protocol=None, auth_mode=None, proxy_mode=None):
@@ -49,3 +52,17 @@ def connection_key(url: str, api_key: str, auth_mode: str, existing: dict | None
     if not existing or existing['url'] != url or (require_key and not existing['apiKey']):
         raise ProjectError('请填写该服务的 API Key；新地址不能复用原地址的密钥。', code='model_key_required')
     return existing['apiKey']
+
+
+def _identity(*parts) -> str:
+    return hashlib.sha256(json.dumps([part for part in parts if part is not None], separators=(',', ':')).encode()).hexdigest()
+
+
+def configured_identity(config) -> str:
+    return _identity(config['url'], config['modelId'], config['protocol'], config.get('videoAdapter', 'auto'),
+                     video_weights_id(config.get('videoWeights')))
+
+
+def accepted_identity(job) -> str:
+    model = job.inputSnapshot.model
+    return _identity(model.url, model.modelId, model.protocol, model.videoAdapter, frozen_weights_id(job.adapterParameters))

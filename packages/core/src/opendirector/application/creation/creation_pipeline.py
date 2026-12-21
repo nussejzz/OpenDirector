@@ -18,6 +18,7 @@ from opendirector.domain.creation.pipeline import (
     compile_pipeline,
 )
 from opendirector.domain.projects import ProjectError
+from opendirector.domain.providers.model_connection import configured_identity
 from opendirector.ports.gateway import gateway
 
 
@@ -176,6 +177,13 @@ class PipelineExecutor:
             'updatedAt': record.get('updatedAt'),
         }
 
+    def _model_fingerprints(self, snapshot) -> dict[UUID, str] | None:
+        if self.configs is None:
+            return None
+        identities = {(config['id'], config['kind']): configured_identity(config) for config in self.configs.list()}
+        return {spec.modelConfigId: identity for spec in snapshot.generationSpecs if spec.modelConfigId is not None
+                and (identity := identities.get((str(spec.modelConfigId), 'agent' if spec.kind == 'text' else spec.kind)))}
+
     def _compile(self, project_id: UUID, scope, *, cache_policy='reuse', force_from_item_id=None) -> CompiledPipelineGraph:
         snapshot = self.projects.snapshot(project_id)
         return compile_pipeline(
@@ -183,6 +191,7 @@ class PipelineExecutor:
             scope,
             cache_policy=cache_policy,
             force_from_item_id=force_from_item_id,
+            model_fingerprints=self._model_fingerprints(snapshot),
         )
 
     async def plan(self, project_id: UUID, scope, *, cache_policy='reuse', force_from_item_id=None) -> dict:

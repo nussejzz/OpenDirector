@@ -13,6 +13,7 @@ from opendirector.domain.providers.happywan import validate_connection as valida
 from opendirector.domain.creation.models import STORAGE_KEYS, storage_ready
 from opendirector.domain.input_rules import input_rules, model_input_rules
 from opendirector.domain.providers.capabilities import agent_input_modalities
+from opendirector.domain.providers.h3_weights import check_video_weights, check_weight_rules
 from opendirector.domain.providers.local_models import local_error
 from opendirector.domain.providers.model_connection import connection_fields, connection_key, model_fields
 from opendirector.domain.providers.video_capabilities import check_video_config
@@ -41,15 +42,39 @@ def _validate_local_capabilities(item):
         raise ProjectError('本地模型能力配置无效。', 409, code='local_h3_capabilities')
 
 
-def _validate_model(item):
-    _validate_local_capabilities(item)
+def _profile(item):
     settings = {key: item[key] for key in ('kind', 'modelId', 'url', 'protocol', 'connectionType',
                                           'videoAdapter', 'videoCapabilities', 'localCapabilities') if key in item}
     settings['nextLabsToken'] = bool(item.get('nextLabsToken'))
-    profile = model_input_rules(settings)['profile']
+    return model_input_rules(settings)['profile']
+
+
+def _validate_model(item, *, saving=True):
+    _validate_local_capabilities(item)
+    profile = _profile(item)
     if item['videoCapabilities'] is not None and profile in {'fasth3-omni', 'vllm-omni-h3'}:
         adapter = 'fasth3' if profile == 'fasth3-omni' else 'minimax_h3'
         check_video_config(item['kind'], 'vllm_omni', adapter, item['videoCapabilities'])
+    if 'videoWeights' in item:
+        weights = check_video_weights(item['kind'], item['protocol'], profile, item['videoWeights'])
+        if not saving:
+            return
+        if weights is None:
+            del item['videoWeights']
+            return
+        check_weight_rules(profile, weights)
+        item['videoWeights'] = weights
+
+
+def _check_partitions(models, changed):
+    native = [item for item in models if item['kind'] == 'video' and _profile(item) == 'vllm-omni-h3']
+    for item in changed:
+        if item in native and any(other['url'].rstrip('/') == item['url'].rstrip('/') and (
+                (other.get('videoWeights') or {}).get('partition') != (item.get('videoWeights') or {}).get('partition'))
+                for other in native):
+            raise ProjectError('一个服务地址只能声明一个 H3 分区，连到这个地址的原版 H3 连接必须声明相同的分区。'
+                               '经视频转发层接入的连接（一个地址对应多个后端）请不要声明分区，或为每个后端使用单独的地址。', 409,
+                               code='h3_partition_conflict')
 
 
 def storage_settings(storage, *, existing=None):
@@ -116,7 +141,7 @@ class ModelConfigs:
                     item.update(services[item['providerId']])
             seen = set()
             for item in value["models"]:
-                if not {'id', 'kind', 'url', 'modelId', 'apiKey'} <= set(item) or set(item) - {'id', 'kind', 'url', 'modelId', 'apiKey', 'connectionType', 'protocol', 'authMode', 'proxyMode', 'videoAdapter', 'videoCapabilities', 'providerId', 'inputModalities', 'capabilityAutoCheck', 'storage', 'localCapabilities', 'nextLabsToken'}:
+                if not {'id', 'kind', 'url', 'modelId', 'apiKey'} <= set(item) or set(item) - {'id', 'kind', 'url', 'modelId', 'apiKey', 'connectionType', 'protocol', 'authMode', 'proxyMode', 'videoAdapter', 'videoCapabilities', 'providerId', 'inputModalities', 'capabilityAutoCheck', 'storage', 'localCapabilities', 'nextLabsToken', 'videoWeights'}:
                     raise ValueError()
                 if 'capabilityAutoCheck' in item and type(item['capabilityAutoCheck']) is not bool:
                     raise ValueError()
@@ -137,6 +162,8 @@ class ModelConfigs:
                 item['inputModalities'] = agent_input_modalities(item['kind'], item.get('inputModalities'))
                 item['videoCapabilities'] = check_video_config(item['kind'], item['protocol'], item['videoAdapter'], item.get('videoCapabilities'), item['modelId'])
                 _validate_local_capabilities(item)
+                if 'videoWeights' in item:
+                    _validate_model(item, saving=False)
                 if item['authMode'] == 'bearer' and not fields['apiKey']:
                     raise ValueError()
             return value["models"]
@@ -154,6 +181,7 @@ class ModelConfigs:
                 **({'capabilityAutoCheck': item['capabilityAutoCheck']} if 'capabilityAutoCheck' in item else {}),
                 **{key: item[key] for key in ("id", "kind", "url", "modelId", "connectionType", "protocol", "authMode", "proxyMode", "videoAdapter", "videoCapabilities", "inputModalities")},
                 **({'localCapabilities': item['localCapabilities']} if 'localCapabilities' in item else {}),
+                **({'videoWeights': item['videoWeights']} if 'videoWeights' in item else {}),
                 'storageReady': storage_ready(storage),
                 'inputRules': input_rules(item)}
 
@@ -206,7 +234,7 @@ class ModelConfigs:
                                   auth_mode=config['authMode'], proxy_mode=config['proxyMode'],
                                   capability_auto_check=source.get('capabilityAutoCheck') if source else None)[0]
 
-    def save(self, kind: str, url: str, model_id: str, api_key: str, config_id: str | None = None, *, connection_type='api', protocol=None, auth_mode=None, proxy_mode=None, video_adapter=None, video_capabilities=None, capabilities_supplied=False, input_modalities=None, capability_auto_check=None, next_labs_token=None, local_capabilities=None, _create=False) -> dict:
+    def save(self, kind: str, url: str, model_id: str, api_key: str, config_id: str | None = None, *, connection_type='api', protocol=None, auth_mode=None, proxy_mode=None, video_adapter=None, video_capabilities=None, capabilities_supplied=False, input_modalities=None, capability_auto_check=None, next_labs_token=None, local_capabilities=None, video_weights=None, weights_supplied=False, _create=False) -> dict:
         if capability_auto_check is not None and type(capability_auto_check) is not bool:
             raise ProjectError('自动能力检查设置必须为布尔值。')
         if kind not in MODEL_KINDS:
@@ -240,6 +268,9 @@ class ModelConfigs:
                 item['storage'] = existing['storage']
             caps = _deployment_capabilities(existing, item, raw)
             item['videoCapabilities'] = check_video_config(kind, connection['protocol'], item['videoAdapter'], caps, item['modelId'])
+            weights = video_weights if weights_supplied or video_weights is not None else (existing or {}).get('videoWeights')
+            if weights is not None:
+                item['videoWeights'] = weights
             local = local_capabilities if local_capabilities is not None else (existing or {}).get('localCapabilities')
             if local is not None:
                 if not isinstance(local, (list, tuple)) or not all(isinstance(value, str) for value in local):
@@ -261,6 +292,8 @@ class ModelConfigs:
                             peer['storage'] = item['storage']
                         if auto_check is not None:
                             peer['capabilityAutoCheck'] = auto_check
+            _check_partitions(models, [peer for peer in models if peer is item or (
+                'providerId' in item and peer.get('providerId') == item['providerId'])])
             self._write(models)
             return self._public(item)
 
@@ -325,13 +358,15 @@ class ModelConfigs:
 
     def save_many(self, kind: str, url: str, model_ids: list[str], api_key: str,
                   config_id: str | None = None, *, connection_type='api', protocol=None,
-                  auth_mode=None, proxy_mode=None, video_adapter=None, video_capabilities=None, input_modalities=None, model_options=None, capabilities_supplied=False, capability_auto_check=None, provider_id=None, storage=None, next_labs_token=None, append_only=False) -> list[dict]:
+                  auth_mode=None, proxy_mode=None, video_adapter=None, video_capabilities=None, input_modalities=None, model_options=None, capabilities_supplied=False, capability_auto_check=None, provider_id=None, storage=None, next_labs_token=None, append_only=False, video_weights=None, weights_supplied=False) -> list[dict]:
         if capability_auto_check is not None and type(capability_auto_check) is not bool:
             raise ProjectError('自动能力检查设置必须为布尔值。')
         if kind not in MODEL_KINDS or not 1 <= len(model_ids) <= 200:
             raise ProjectError('请选择 1—200 个模型。')
         if len(model_ids) > 1 and isinstance(video_capabilities, dict) and video_capabilities.get('timelineGuides'):
             raise ProjectError('请为单个 FastH3 模型配置导帧能力。', 422, code='h3_timeline_guides_single_model')
+        if len(model_ids) > 1 and video_weights is not None:
+            raise ProjectError('请为单个 H3 模型配置权重。', 422, code='h3_weights_single_model')
         model_options = model_options or {}
         if set(model_options) - set(model_ids):
             raise ProjectError('模型能力配置必须属于本次选择的模型。')
@@ -401,6 +436,9 @@ class ModelConfigs:
                 caps = options.get('videoCapabilities', video_capabilities if capabilities_supplied or video_capabilities is not None else (old or {}).get('videoCapabilities'))
                 caps = _deployment_capabilities(old, item, caps)
                 item['videoCapabilities'] = check_video_config(kind, connection['protocol'], item['videoAdapter'], caps, item['modelId'])
+                weights = options.get('videoWeights', video_weights if weights_supplied or video_weights is not None else (old or {}).get('videoWeights'))
+                if weights is not None:
+                    item['videoWeights'] = weights
                 _validate_model(item)
                 saved.append(item)
             if append_only:
@@ -418,6 +456,7 @@ class ModelConfigs:
                         item['capabilityAutoCheck'] = auto_check
                     if storage_values is not None:
                         item['storage'] = dict(storage_values)
+            _check_partitions(remaining + saved, saved)
             self._write(remaining + saved)
             return [self._public(item) for item in saved]
 
@@ -448,7 +487,7 @@ class ModelConfigs:
                     rejected.append({'kind': entry['kind'], 'code': getattr(error, 'code', None) or 'connection_entry_invalid',
                                      'message': str(error)})
             if not saved:
-                raise ProjectError('这个连接没有保存任何模型。', 400, code='connection_entries_rejected')
+                raise ProjectError('这个连接没有保存任何模型。', 400, code='connection_entries_rejected', details={'rejected': rejected})
             peers = [item for item in self._read() if item.get('providerId') == shared]
         return {'providerId': shared, 'saved': saved, 'rejected': rejected, 'kinds': sorted({item['kind'] for item in peers})}
 

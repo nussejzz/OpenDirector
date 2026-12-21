@@ -63,7 +63,10 @@ def test_tool_request_describes_all_uploaded_roles_including_default_masks(tmp_p
     ('continuation', False, True, False), ('continuation', False, False, True),
 ])
 @pytest.mark.parametrize('frozen_frames', [None, 124])
-def test_node_checked_parameters_equal_the_prepared_multipart_form(service, mode, has_images, has_audio, has_videos, frozen_frames):
+@pytest.mark.parametrize('weights', [None, {'id': 'sha256:' + '0' * 64, 'numInferenceSteps': 4, 'flowShift': 6.0,
+                                            'audioFlowShift': 3.0, 'sampler': 'euler',
+                                            'lora': [{'name': 'turbo', 'path': '/models/turbo.safetensors', 'scale': 1.0}]}])
+def test_node_checked_parameters_equal_the_prepared_multipart_form(service, mode, has_images, has_audio, has_videos, frozen_frames, weights):
     from opendirector.integrations.vllm_omni import VllmOmniGeneration
     configs, saved, _, _ = service
     config = video_config(configs, saved)
@@ -74,6 +77,8 @@ def test_node_checked_parameters_equal_the_prepared_multipart_form(service, mode
     parameters = {'duration': 5, 'ratio': '9:16', 'resolution': '720P', 'size': '768x1344'}
     if frozen_frames is not None:
         parameters['num_frames'] = frozen_frames  # An accepted job keeps its explicit frame count.
+    if weights is not None:
+        parameters['h3Weights'] = weights
     request = generation_request(config, spec(mode), refs, parameters=parameters)
     prepared = {'prompt': 'test', 'images': ['data:image/png;base64,YQ=='] if has_images else [],
                 'audios': ['data:audio/wav;base64,YQ=='] if has_audio else [],
@@ -89,15 +94,20 @@ def test_node_checked_parameters_equal_the_prepared_multipart_form(service, mode
     assert fields['num_frames'] == str(frozen_frames if frozen_frames is not None else 120)
     if has_videos:
         assert checked['task'] == json.loads(fields['extra_params'])['task'] == 'ref2va'
+    if weights is not None:
+        declared = {'lora', 'num_inference_steps', 'flow_shift', 'audio_flow_shift', 'sampler'}
+        assert declared <= set(checked) and declared <= set(sent)
 
 
 def test_tool_parameters_are_shared_with_actual_uploads():
     for editing in [False, True]:
-        with pytest.MonkeyPatch.context() as monkeypatch:
-            check_tool_parameters_are_shared_with_actual_uploads(editing, monkeypatch)
+        for weights in [None, {'lora': [{'name': 'turbo', 'path': '/models/turbo.safetensors', 'scale': 1.0}],
+                               'numInferenceSteps': 4, 'flowShift': 6.0, 'audioFlowShift': 3.0}]:
+            with pytest.MonkeyPatch.context() as monkeypatch:
+                check_tool_parameters_are_shared_with_actual_uploads(editing, weights, monkeypatch)
 
 
-def check_tool_parameters_are_shared_with_actual_uploads(editing, monkeypatch):
+def check_tool_parameters_are_shared_with_actual_uploads(editing, weights, monkeypatch):
     from opendirector.domain.providers.capabilities import VideoEditRequest, VideoRequest
     from opendirector.integrations.model_adapters import VllmOmniVideo
     from opendirector.integrations.vllm_omni import capability_parameters
@@ -107,19 +117,21 @@ def check_tool_parameters_are_shared_with_actual_uploads(editing, monkeypatch):
         calls.append((fields, files))
     monkeypatch.setattr(adapter, '_job', capture)
     monkeypatch.setattr(adapter, '_conformed', lambda source, *_: source)
-    config = {'modelId': 'MiniMaxAI/MiniMax-H3'}
+    config = {'modelId': 'MiniMaxAI/MiniMax-H3', **({'videoWeights': weights} if weights else {})}
     if editing:
-        checked = capability_parameters(*adapter.edit_parameters(7, 1920, 1080))
+        checked = capability_parameters(*adapter.edit_parameters(7, 1920, 1080, weights))
         asyncio.run(adapter.edit_video(config, VideoEditRequest(prompt='test', source=b'video', seconds=7,
                     width=1920, height=1080)))
     else:
-        checked = capability_parameters(*adapter.video_parameters(7, first_frame=True, seed=42))
+        checked = capability_parameters(*adapter.video_parameters(7, first_frame=True, seed=42, weights=weights))
         asyncio.run(adapter.video(config, VideoRequest(prompt='test', seconds=7, first_frame=b'image', seed=42)))
     fields, files = calls[0]
     sent = {key: value for key, value in fields.items() if key not in {'model', 'prompt', 'extra_params'}}
     sent.update(json.loads(fields['extra_params']))
     assert {key: str(value) for key, value in checked.items() if key not in {'width', 'height'}} == {
         key: str(value) for key, value in sent.items()}
+    if weights:
+        assert {'lora', 'num_inference_steps', 'flow_shift', 'audio_flow_shift'} <= set(sent)
     if editing:
         assert [name for name, _ in files] == ['source_video', 'video_noise_mask', 'audio_noise_mask']
         assert json.loads(files[1][1][1]) == json.loads(files[2][1][1]) == 0.0

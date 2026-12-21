@@ -8,6 +8,7 @@ from uuid import UUID
 
 from pydantic import Field, model_validator
 
+from opendirector.domain.providers.model_connection import accepted_identity
 from .base import Contract, Digest, ObjectVersion, unique
 from .canvas import CanvasItem, GenerationBinding, GroupCanvasItem
 from .generation import FollowingReference, GenerationSpec, Job, PinnedReference
@@ -329,7 +330,7 @@ def _matching_cached_job(
         return None
     if job.inputSnapshot.model.modelConfigId != spec.modelConfigId:
         return None
-    if model_fingerprint is not None and _sha256_json(job.inputSnapshot.model.model_dump(mode='json')) == '':
+    if model_fingerprint is not None and model_fingerprint != accepted_identity(job):
         return None
 
     active_refs = sorted(

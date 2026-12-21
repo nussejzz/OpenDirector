@@ -1,0 +1,316 @@
+{
+  "schemaVersion": 1,
+  "command": {
+    "commandId": "e0167dd1-1cf3-4b3a-bebd-07947678183d",
+    "projectId": "ae2e05f1-dac2-483d-8d2e-d53df0e81165",
+    "type": "generation.submit",
+    "expectedVersions": [
+      {
+        "objectType": "generation_spec",
+        "id": "3e32a5ab-cbaa-401d-9347-9314278ddc06",
+        "revision": 2
+      },
+      {
+        "objectType": "canvas_item",
+        "id": "46785732-3bc0-4fdb-a433-58fc579b7ece",
+        "revision": 1
+      }
+    ],
+    "expectedPreview": null,
+    "payload": {
+      "specId": "3e32a5ab-cbaa-401d-9347-9314278ddc06",
+      "expectedSpecRevision": 2,
+      "originItemId": "46785732-3bc0-4fdb-a433-58fc579b7ece",
+      "previousJobId": null,
+      "adoptionPolicy": "if_current",
+      "batchId": null,
+      "showAdditionalResult": false
+    }
+  },
+  "previousHead": "9eefc1ce-7af9-4842-a678-cd14abee75ff",
+  "snapshot": {
+    "format": "opendirector-project",
+    "formatVersion": 2,
+    "project": {
+      "id": "ae2e05f1-dac2-483d-8d2e-d53df0e81165",
+      "revision": 1,
+      "name": "H3 weights baseline"
+    },
+    "assets": [],
+    "generationSpecs": [
+      {
+        "id": "3e32a5ab-cbaa-401d-9347-9314278ddc06",
+        "projectId": "ae2e05f1-dac2-483d-8d2e-d53df0e81165",
+        "revision": 3,
+        "purpose": "generation",
+        "modelConfigId": "3d124110-7002-4cb0-afd7-79c9cc7e0f91",
+        "prompt": "A lighthouse at dusk",
+        "promptContent": null,
+        "currentResultId": null,
+        "kind": "video",
+        "parameters": {
+          "generateAudio": true,
+          "videoMode": "first_frame",
+          "durationSeconds": null,
+          "aspectRatio": null,
+          "resolution": "auto"
+        }
+      }
+    ],
+    "references": [],
+    "canvasItems": [
+      {
+        "id": "46785732-3bc0-4fdb-a433-58fc579b7ece",
+        "projectId": "ae2e05f1-dac2-483d-8d2e-d53df0e81165",
+        "revision": 2,
+        "kind": "video",
+        "title": "Source",
+        "position": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "width": 352.0,
+        "height": 198.0,
+        "zIndex": 0,
+        "locked": false,
+        "visible": true,
+        "parentId": null,
+        "tags": [],
+        "binding": {
+          "role": "generation",
+          "objectRef": {
+            "objectType": "generation_spec",
+            "id": "3e32a5ab-cbaa-401d-9347-9314278ddc06"
+          },
+          "materialOverride": null
+        },
+        "editors": []
+      }
+    ],
+    "editorDocuments": [],
+    "jobs": [
+      {
+        "id": "8852a11b-c23d-52bd-af34-f2227a798e47",
+        "projectId": "ae2e05f1-dac2-483d-8d2e-d53df0e81165",
+        "revision": 1,
+        "schemaVersion": 1,
+        "createdAt": "2026-12-17T06:29:37.007271Z",
+        "inputSnapshot": {
+          "spec": {
+            "id": "3e32a5ab-cbaa-401d-9347-9314278ddc06",
+            "projectId": "ae2e05f1-dac2-483d-8d2e-d53df0e81165",
+            "revision": 3,
+            "purpose": "generation",
+            "modelConfigId": "3d124110-7002-4cb0-afd7-79c9cc7e0f91",
+            "prompt": "A lighthouse at dusk",
+            "promptContent": null,
+            "currentResultId": null,
+            "kind": "video",
+            "parameters": {
+              "generateAudio": true,
+              "videoMode": "first_frame",
+              "durationSeconds": null,
+              "aspectRatio": null,
+              "resolution": "auto"
+            }
+          },
+          "model": {
+            "modelConfigId": "3d124110-7002-4cb0-afd7-79c9cc7e0f91",
+            "kind": "video",
+            "modelId": "MiniMaxAI/MiniMax-H3",
+            "url": "http://gpu-box:8000/v1",
+            "protocol": "vllm_omni",
+            "connectionType": "self_hosted",
+            "videoAdapter": "auto",
+            "inputRules": {
+              "fractionalDuration": true,
+              "profile": "vllm-omni-h3",
+              "allowedKinds": [
+                "text",
+                "image",
+                "video",
+                "audio"
+              ],
+              "maxImages": 9,
+              "maxVideos": 0,
+              "maxAudios": 3,
+              "maxKeyframes": 8,
+              "imageBytes": 31457280,
+              "videoBytes": 52428800,
+              "requestBytes": 67108864,
+              "videoModes": [
+                "first_frame",
+                "reference",
+                "continuation"
+              ],
+              "imageOutputs": [],
+              "outputResolutions": [
+                "480P",
+                "768P"
+              ],
+              "referenceImageResolutions": null,
+              "referenceImageEdges": {
+                "min": 256,
+                "max": 5760
+              },
+              "videoCapabilities": {
+                "outputs": [
+                  {
+                    "resolution": "480P",
+                    "durations": [
+                      4,
+                      5,
+                      6,
+                      7,
+                      8,
+                      9,
+                      10,
+                      11,
+                      12,
+                      13,
+                      14,
+                      15
+                    ],
+                    "width": 832,
+                    "height": 480
+                  },
+                  {
+                    "resolution": "768P",
+                    "durations": [
+                      4,
+                      5,
+                      6,
+                      7,
+                      8,
+                      9,
+                      10,
+                      11,
+                      12,
+                      13,
+                      14,
+                      15
+                    ],
+                    "width": 1344,
+                    "height": 768
+                  }
+                ],
+                "defaultResolution": "auto",
+                "defaultDuration": 5,
+                "dimensionStep": 32
+              },
+              "generateAudioOptions": [
+                true
+              ]
+            }
+          },
+          "references": []
+        },
+        "inputFingerprint": "47caa541f369c90290fa5534b5db640f63b79f75cdc948033e2a57a13473c6ab",
+        "execution": {
+          "kind": "video",
+          "durationSeconds": 5.0,
+          "size": null,
+          "resolution": null,
+          "fps": 24,
+          "numFrames": 120,
+          "numInferenceSteps": null,
+          "guidanceScale": null,
+          "seed": null,
+          "watermark": null,
+          "generateAudio": null
+        },
+        "status": "queued",
+        "phase": "queued",
+        "externalTaskId": null,
+        "asset": null,
+        "errorDetails": null,
+        "recovery": "submit",
+        "resumeAllowed": false,
+        "cancelRequested": false,
+        "remoteCancellation": "not_requested",
+        "originItemId": "46785732-3bc0-4fdb-a433-58fc579b7ece",
+        "previousJobId": null,
+        "technicalCheck": null,
+        "adoptionPolicy": "if_current",
+        "batchId": null,
+        "showAdditionalResult": false,
+        "adoptionResultId": null,
+        "adoptionMaterial": null,
+        "adopted": false,
+        "adapterParameters": {
+          "duration": 5,
+          "ratio": "adaptive",
+          "fps": 24,
+          "num_frames": 120
+        }
+      }
+    ],
+    "results": [],
+    "eventCursor": 4,
+    "undoClearedThrough": 0
+  },
+  "receipt": {
+    "commandId": "e0167dd1-1cf3-4b3a-bebd-07947678183d",
+    "projectId": "ae2e05f1-dac2-483d-8d2e-d53df0e81165",
+    "inputFingerprint": "08fea7cfc03f3713c3776af1ae8b2206105388496af5c5e415aa041857c12758",
+    "status": "accepted",
+    "changed": [
+      {
+        "objectType": "canvas_item",
+        "id": "46785732-3bc0-4fdb-a433-58fc579b7ece",
+        "revision": 2
+      },
+      {
+        "objectType": "generation_spec",
+        "id": "3e32a5ab-cbaa-401d-9347-9314278ddc06",
+        "revision": 3
+      },
+      {
+        "objectType": "job",
+        "id": "8852a11b-c23d-52bd-af34-f2227a798e47",
+        "revision": 1
+      }
+    ],
+    "jobIds": [
+      "8852a11b-c23d-52bd-af34-f2227a798e47"
+    ],
+    "issues": [],
+    "eventCursor": 4
+  },
+  "event": {
+    "schemaVersion": 1,
+    "projectId": "ae2e05f1-dac2-483d-8d2e-d53df0e81165",
+    "cursor": 4,
+    "commandId": "e0167dd1-1cf3-4b3a-bebd-07947678183d",
+    "source": "ui",
+    "changed": [
+      {
+        "version": {
+          "objectType": "canvas_item",
+          "id": "46785732-3bc0-4fdb-a433-58fc579b7ece",
+          "revision": 2
+        },
+        "change": "updated"
+      },
+      {
+        "version": {
+          "objectType": "generation_spec",
+          "id": "3e32a5ab-cbaa-401d-9347-9314278ddc06",
+          "revision": 3
+        },
+        "change": "updated"
+      },
+      {
+        "version": {
+          "objectType": "job",
+          "id": "8852a11b-c23d-52bd-af34-f2227a798e47",
+          "revision": 1
+        },
+        "change": "created"
+      }
+    ],
+    "jobIds": [
+      "8852a11b-c23d-52bd-af34-f2227a798e47"
+    ]
+  }
+}

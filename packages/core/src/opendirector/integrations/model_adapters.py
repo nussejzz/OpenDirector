@@ -27,6 +27,7 @@ from opendirector.domain.providers.capabilities import (BodyCapture, BodyRequest
                                           DepthRequest, EditMask, ImageRequest, MediaResult, MusicRequest, ScoreRequest, Segment,
                                           SegmentRequest, SpeechRequest, TrackRequest, Tracks, VideoEditRequest, VideoRequest)
 from opendirector.domain.input_rules import input_rules
+from opendirector.domain.providers.h3_weights import check_weight_rules, served_tasks
 from opendirector.domain.media.image_inputs import image_input_policy, validate_image_request
 from opendirector.domain.providers.bigmodel_image import validate_bigmodel_image
 from opendirector.domain.providers.minimax_image import validate_minimax_image_reference
@@ -42,6 +43,7 @@ from opendirector.integrations.generation_errors import checked, protocol_failur
 from opendirector.integrations.http_settings import MODEL_HTTP_HOOKS, auth_headers, trust_environment
 from opendirector.integrations.reference_inputs import data_uri, image_type, request_size
 from opendirector.integrations.volcengine import DEFAULT_POLL_RETRY_DELAYS, VolcengineGeneration, bounded, endpoint, retry_poll
+from opendirector.integrations.vllm_omni import weight_fields
 from opendirector.media import processing as media
 from opendirector.media.async_work import blocking
 
@@ -619,6 +621,7 @@ class VllmOmniVideo(ModelAdapter):
     editing that redraws masked picture/sound of a source clip, all with audio."""
 
     capabilities = frozenset({'video.generate', 'video.first_frame', 'video.edit'})
+    TASKS = {'video.generate': 't2va', 'video.first_frame': 'fl2va', 'video.edit': 't2va'}
     FPS = 24
     RATIOS = {'21:9': 21 / 9, '16:9': 16 / 9, '4:3': 4 / 3, '1:1': 1.0, '3:4': 3 / 4, '9:16': 9 / 16}
     MAX_PIXELS = 768 * 1344
@@ -706,22 +709,25 @@ class VllmOmniVideo(ModelAdapter):
             raise protocol_failure(stage) from None
 
     @classmethod
-    def video_parameters(cls, seconds, *, first_frame=False, aspect_ratio='16:9', seed=None):
+    def video_parameters(cls, seconds, *, first_frame=False, aspect_ratio='16:9', seed=None, weights=None):
         fields = {'fps': cls.FPS, 'num_frames': cls.frames(seconds)}
         if seed is not None:
             fields['seed'] = seed
         extra = {'task': 'fl2va'} if first_frame else {
             'task': 't2va', 'aspect_ratio': aspect_ratio if aspect_ratio in cls.RATIOS else '16:9'}
+        weight_fields(weights, fields, extra)
         return fields, extra
 
     @classmethod
-    def edit_parameters(cls, seconds, width, height):
+    def edit_parameters(cls, seconds, width, height, weights=None):
         if not 4 <= seconds <= cls.MAX_SECONDS + 0.05:
             raise ProjectError(f'单次视频局部重绘需要 4–{cls.MAX_SECONDS} 秒的片段。', 422)
         frames = cls.frames(seconds)
         width, height = cls.canvas(width, height)
-        return ({'fps': cls.FPS, 'num_frames': frames, 'size': f'{width}x{height}'},
-                {'task': 't2va', 'aspect_ratio': cls.ratio(width, height), 'duration': frames / cls.FPS})
+        fields, extra = ({'fps': cls.FPS, 'num_frames': frames, 'size': f'{width}x{height}'},
+                         {'task': 't2va', 'aspect_ratio': cls.ratio(width, height), 'duration': frames / cls.FPS})
+        weight_fields(weights, fields, extra)
+        return fields, extra
 
     @staticmethod
     def _fields(config, prompt, values, extra, avoid=''):
@@ -733,7 +739,8 @@ class VllmOmniVideo(ModelAdapter):
 
     async def video(self, config, request: VideoRequest, *, submitted=None) -> MediaResult:
         fields = self._fields(config, request.prompt, *self.video_parameters(request.seconds,
-            first_frame=request.first_frame is not None, aspect_ratio=request.aspect_ratio, seed=request.seed), request.avoid)
+            first_frame=request.first_frame is not None, aspect_ratio=request.aspect_ratio, seed=request.seed,
+            weights=config.get('videoWeights')), request.avoid)
         files = []
         if request.first_frame is not None:
             files.append(('input_reference', ('first_frame.png', request.first_frame, 'image/png')))
@@ -745,7 +752,7 @@ class VllmOmniVideo(ModelAdapter):
             return media.conform(work.write('in.mp4', data), work.path / 'out.mp4', width=width, height=height, fps=cls.FPS).read_bytes()
 
     async def edit_video(self, config, request: VideoEditRequest, *, remote_job=None) -> MediaResult:
-        values, extra = self.edit_parameters(request.seconds, request.width, request.height)
+        values, extra = self.edit_parameters(request.seconds, request.width, request.height, config.get('videoWeights'))
         frames = values['num_frames']
         width, height = map(int, values['size'].split('x'))
         source = await blocking(self._conformed, request.source, width, height)
@@ -786,11 +793,16 @@ class VllmOmniVideo(ModelAdapter):
 class FastH3VideoEdit(VllmOmniVideo):
 
     capabilities = frozenset({'video.edit'})
+    TASKS = {'video.edit': 'ref2va'}
 
     @classmethod
-    def edit_parameters(cls, seconds, width, height):
+    def edit_parameters(cls, seconds, width, height, weights=None):
         values, _ = super().edit_parameters(seconds, width, height)
-        return {**values, 'num_inference_steps': 8, 'guidance_scale': 1}, {'task': 'ref2va', 'audio_flow_shift': 3}
+        if weights:
+            check_weight_rules('fasth3-omni', weights)
+        fields, extra = {**values, 'num_inference_steps': 8, 'guidance_scale': 1}, {'task': 'ref2va', 'audio_flow_shift': 3}
+        weight_fields(weights, fields, extra)
+        return fields, extra
 
     @classmethod
     def _last_edited_frame(cls, data, end: float | None):
@@ -813,7 +825,7 @@ class FastH3VideoEdit(VllmOmniVideo):
             return media.frame_at(path, moment, work.path / 'frame.png')
 
     async def edit_video(self, config, request: VideoEditRequest, *, remote_job=None) -> MediaResult:
-        values, extra = self.edit_parameters(request.seconds, request.width, request.height)
+        values, extra = self.edit_parameters(request.seconds, request.width, request.height, config.get('videoWeights'))
         frames = values['num_frames']
         width, height = map(int, values['size'].split('x'))
         source = await blocking(self._conformed, request.source, width, height)
@@ -1253,4 +1265,7 @@ def adapter_for(config, transport=None, poll_interval=3, *, image_policy=None, l
 
 def capabilities_of(config) -> frozenset[str]:
     adapter = adapter_for(config)
+    if isinstance(adapter, VllmOmniVideo) and config.get('videoWeights'):
+        served = served_tasks(config['videoWeights'])
+        return frozenset(capability for capability in adapter.capabilities if adapter.TASKS[capability] in served)
     return adapter.capabilities if adapter else frozenset()

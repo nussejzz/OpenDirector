@@ -1,0 +1,136 @@
+{
+  "schemaVersion": 1,
+  "command": {
+    "commandId": "9eefc1ce-7af9-4842-a678-cd14abee75ff",
+    "projectId": "ae2e05f1-dac2-483d-8d2e-d53df0e81165",
+    "type": "generationSpec.update",
+    "expectedVersions": [
+      {
+        "objectType": "generation_spec",
+        "id": "3e32a5ab-cbaa-401d-9347-9314278ddc06",
+        "revision": 1
+      }
+    ],
+    "expectedPreview": null,
+    "payload": {
+      "spec": {
+        "id": "3e32a5ab-cbaa-401d-9347-9314278ddc06",
+        "projectId": "ae2e05f1-dac2-483d-8d2e-d53df0e81165",
+        "revision": 1,
+        "purpose": "draft",
+        "modelConfigId": "3d124110-7002-4cb0-afd7-79c9cc7e0f91",
+        "prompt": "A lighthouse at dusk",
+        "promptContent": null,
+        "currentResultId": null,
+        "kind": "video",
+        "parameters": {
+          "generateAudio": true,
+          "videoMode": "first_frame",
+          "durationSeconds": null,
+          "aspectRatio": null,
+          "resolution": "auto"
+        }
+      }
+    }
+  },
+  "previousHead": "06646be3-aba7-44bd-b3a2-9bde1459c43e",
+  "snapshot": {
+    "format": "opendirector-project",
+    "formatVersion": 2,
+    "project": {
+      "id": "ae2e05f1-dac2-483d-8d2e-d53df0e81165",
+      "revision": 1,
+      "name": "H3 weights baseline"
+    },
+    "assets": [],
+    "generationSpecs": [
+      {
+        "id": "3e32a5ab-cbaa-401d-9347-9314278ddc06",
+        "projectId": "ae2e05f1-dac2-483d-8d2e-d53df0e81165",
+        "revision": 2,
+        "purpose": "draft",
+        "modelConfigId": "3d124110-7002-4cb0-afd7-79c9cc7e0f91",
+        "prompt": "A lighthouse at dusk",
+        "promptContent": null,
+        "currentResultId": null,
+        "kind": "video",
+        "parameters": {
+          "generateAudio": true,
+          "videoMode": "first_frame",
+          "durationSeconds": null,
+          "aspectRatio": null,
+          "resolution": "auto"
+        }
+      }
+    ],
+    "references": [],
+    "canvasItems": [
+      {
+        "id": "46785732-3bc0-4fdb-a433-58fc579b7ece",
+        "projectId": "ae2e05f1-dac2-483d-8d2e-d53df0e81165",
+        "revision": 1,
+        "kind": "video",
+        "title": "Source",
+        "position": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "width": 352.0,
+        "height": 198.0,
+        "zIndex": 0,
+        "locked": false,
+        "visible": true,
+        "parentId": null,
+        "tags": [],
+        "binding": {
+          "role": "empty",
+          "draftSpec": {
+            "objectType": "generation_spec",
+            "id": "3e32a5ab-cbaa-401d-9347-9314278ddc06"
+          },
+          "manualText": null
+        },
+        "editors": []
+      }
+    ],
+    "editorDocuments": [],
+    "jobs": [],
+    "results": [],
+    "eventCursor": 3,
+    "undoClearedThrough": 0
+  },
+  "receipt": {
+    "commandId": "9eefc1ce-7af9-4842-a678-cd14abee75ff",
+    "projectId": "ae2e05f1-dac2-483d-8d2e-d53df0e81165",
+    "inputFingerprint": "f7501d4908a083258a5d3bca2532a2bb372ce66fd0e6e4e953594650a0eca4cb",
+    "status": "applied",
+    "changed": [
+      {
+        "objectType": "generation_spec",
+        "id": "3e32a5ab-cbaa-401d-9347-9314278ddc06",
+        "revision": 2
+      }
+    ],
+    "jobIds": [],
+    "issues": [],
+    "eventCursor": 3
+  },
+  "event": {
+    "schemaVersion": 1,
+    "projectId": "ae2e05f1-dac2-483d-8d2e-d53df0e81165",
+    "cursor": 3,
+    "commandId": "9eefc1ce-7af9-4842-a678-cd14abee75ff",
+    "source": "ui",
+    "changed": [
+      {
+        "version": {
+          "objectType": "generation_spec",
+          "id": "3e32a5ab-cbaa-401d-9347-9314278ddc06",
+          "revision": 2
+        },
+        "change": "updated"
+      }
+    ],
+    "jobIds": []
+  }
+}

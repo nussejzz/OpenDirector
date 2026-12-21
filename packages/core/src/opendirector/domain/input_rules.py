@@ -3,6 +3,7 @@ from urllib.parse import urlsplit
 from typing import Literal
 from opendirector.domain.rule_facts import (AGENT_IMAGE_BYTES, DEFAULT_VIDEO_BYTES,
     REFERENCE_CONTENT_PARTS, REFERENCE_MEDIA_SECONDS, SEED_AUDIO_MODEL_PREFIX)
+from opendirector.domain.providers.h3_weights import MODE_TASKS, served_tasks
 from opendirector.domain.providers.video_capabilities import capability_fields, seedance_20_variant, seedance_25_variant
 from .providers import happywan, openrouter
 from .providers.moss_image import MOSS_IMAGE_PROMPT_CHARACTERS, is_moss_image
@@ -200,6 +201,9 @@ def _adapter_rules(config):
                      imageBytes=30 * 1024 * 1024, requestBytes=64 * 1024 * 1024, videoModes=['first_frame', 'reference', 'continuation'],
                      outputResolutions=['480P', '768P'], maxKeyframes=H3_KEYFRAMES,
                      referenceImageEdges=H3_REFERENCE_IMAGE_EDGES)
+        if config.get('videoWeights'):
+            served = served_tasks(config['videoWeights'])
+            rules['videoModes'] = [mode for mode in rules['videoModes'] if MODE_TASKS[mode] & served]
         return rules
     if kind == 'video' and config.get('protocol') == 'vllm_omni' and adapter in {'fasth3', 'fasth3_dual'}:
         rules.update(profile='fasth3-omni', allowedKinds=['text', 'image', 'video', 'audio'],

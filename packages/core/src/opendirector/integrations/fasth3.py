@@ -9,7 +9,7 @@ from opendirector.domain.providers.video_capabilities import FASTH3_LONG_VIDEO_M
 
 def generation_fields(parameters, *, frame_indices=None, continue_from=None, continue_size=None):
     """Prepare the same FastH3 fields for capability checks and HTTP submission."""
-    from opendirector.integrations.vllm_omni import FPS, video_frame_parameters
+    from opendirector.integrations.vllm_omni import FPS, video_frame_parameters, weight_fields
     fields = {}
     duration = None
     if any(key in parameters for key in ('duration', 'seconds', 'num_frames')):
@@ -40,6 +40,7 @@ def generation_fields(parameters, *, frame_indices=None, continue_from=None, con
     width, height = continue_size or (None, None)
     if width and height:
         fields['size'] = f'{width}x{height}'
+    weight_fields(parameters.get('h3Weights'), fields, extra)
     return fields, extra
 
 

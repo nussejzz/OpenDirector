@@ -36,6 +36,15 @@ ENGLISH_BY_CODE = {
     "h3_timeline_guides_unsupported": "This deployment or video mode does not support H3 segment timeline guides.",
     "h3_timeline_guides_deployment": "Native timeline guide settings require a compatible self-hosted FastH3 endpoint.",
     "h3_timeline_guides_source_limit": "Use exactly one source video for an H3 segment.",
+    "h3_weights_invalid": "Invalid H3 weights. Check the partition, tasks, LoRA path and scale, and sampling values.",
+    "h3_weights_connection": "H3 weights apply only to MiniMax-H3 or FastH3 video models on vLLM-Omni.",
+    "h3_weights_fasth3_sampling": "FastH3 runs a fixed step schedule; its weights may list ordinary LoRA adapters only.",
+    "h3_weights_single_model": "Configure H3 weights for one model at a time.",
+    "h3_weights_fasth3_family": "FastH3 loads ordinary LoRA adapters only. Use a native MiniMax-H3 connection for Turbo, Pika, FlashGen or PAI acceleration adapters.",
+    "h3_weights_task_partition": "The declared H3 tasks are outside the selected partition. Change the partition or the tasks.",
+    "h3_partition_conflict": "One server address can declare one H3 partition, so native H3 connections to it must declare the same one. Connections through the video gateway (one address, several backends) should leave the partition undeclared or use a separate address for each backend.",
+    "h3_weights_task_unsupported": "This connection's declared H3 partition or weights cannot serve this task. Use the matching connection or change the references.",
+    "h3_weights_continuation_mismatch": "This clip was generated with other H3 weights. Continue it on the connection that generated it, or regenerate the previous clip.",
 
     'local_moss_generation': 'Local MOSS image generation failed.',
     'local_moss_output': 'ComfyUI did not return the requested PNG image.',
@@ -524,6 +533,10 @@ def localized_error_for_language(
         translated = model_list_message(chinese)
         if translated:
             return translated
+    if code == 'h3_weights_task_unsupported' and (task := re.fullmatch(
+            r'当前连接声明的 H3 分区或权重不能生成 (\S+) 任务，请换用对应的连接或调整参考素材。', chinese)):
+        return (f"This connection's declared H3 partition or weights cannot serve the {task[1]} task. "
+                'Use the matching connection or change the references.')
     size_limit = re.fullmatch(r'模型声明超过 (\d+) MB，未修改配置。', chinese)
     if size_limit:
         return f'The model declaration exceeds {size_limit[1]} MB. Nothing was changed.'
@@ -617,6 +630,11 @@ def localized_decision_record(record: dict, language: str | None) -> dict:
     if code not in DECISION_ERRORS:
         return record
     return {**record, "error": ENGLISH_BY_CODE[code] if wants_english_language(language) else DECISION_ERRORS[code]}
+
+
+def localized_rejections(request: Request, rejected: list[dict]) -> list[dict]:
+    return [{**entry, 'message': localized_error(request, chinese=entry['message'], status=400, code=entry['code'])}
+            for entry in rejected]
 
 
 def localized_receipt(request: Request, receipt: CommandReceipt) -> CommandReceipt:

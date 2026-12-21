@@ -6,6 +6,7 @@ from uuid import UUID
 from pydantic import Field, SecretStr, field_validator, model_validator
 
 from opendirector.domain.providers.capabilities import AgentInputModality, agent_input_modalities
+from opendirector.domain.providers.h3_weights import VideoWeights
 from opendirector.domain.providers.video_capabilities import VideoCapabilities as ExistingVideoCapabilities
 from opendirector.domain.providers.video_capabilities import VideoAdapter, check_video_config
 from opendirector.domain.projects import ProjectError
@@ -174,6 +175,8 @@ class ModelConnection(Contract):
     inputModalities: tuple[AgentInputModality, ...] | None = Field(default=None, description='Supported model input media kinds.')
     videoAdapter: VideoAdapter = Field(default='auto', description='Provider-specific video adapter.')
     videoCapabilities: VideoCapabilities | None = Field(default=None, description='Supported video generation capabilities.')
+    videoWeights: VideoWeights | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Declared H3 weights: LoRA adapters and the sampling fields every job sends.')
 
     @field_validator('url')
     @classmethod

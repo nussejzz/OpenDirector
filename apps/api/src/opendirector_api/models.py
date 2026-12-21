@@ -4,6 +4,7 @@ from uuid import UUID
 from pydantic import model_validator, BaseModel, ConfigDict, Field, SecretStr
 from opendirector.domain.creation.editors import ToolDraftBinding
 from opendirector.domain.providers.capabilities import AgentInputModality
+from opendirector.domain.providers.h3_weights import VideoWeights
 from opendirector.domain.providers.video_capabilities import VideoAdapter, VideoCapabilities
 from opendirector.domain.creation.models import ModelAvailability, AvailabilityCatalog, ModelStorage, ModelStoragePublic
 
@@ -52,6 +53,7 @@ class ModelConfigInput(ModelConnection):
     inputModalities: list[AgentInputModality] | None = Field(default=None, min_length=1, max_length=4)
     videoAdapter: VideoAdapter | None = None
     videoCapabilities: VideoCapabilities | None = None
+    videoWeights: VideoWeights | None = None
     localCapabilities: list[str] | None = None
     localRuntimeRunning: bool | None = None
 
@@ -60,6 +62,7 @@ class ModelOptions(Model):
     inputModalities: list[AgentInputModality] | None = Field(default=None, min_length=1, max_length=4)
     videoAdapter: VideoAdapter | None = None
     videoCapabilities: VideoCapabilities | None = None
+    videoWeights: VideoWeights | None = None
 
 
 class ModelBatchInput(ModelConfigInput):
@@ -142,6 +145,7 @@ class ModelConfigPublic(ModelConnection):
     providerId: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
     videoAdapter: VideoAdapter = 'auto'
     videoCapabilities: VideoCapabilities | None = None
+    videoWeights: VideoWeights | None = Field(default=None, exclude_if=lambda value: value is None)
     localCapabilities: list[str] | None = Field(default=None, exclude_if=lambda value: value is None)
     localRuntimeRunning: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     inputModalities: list[AgentInputModality] | None = None

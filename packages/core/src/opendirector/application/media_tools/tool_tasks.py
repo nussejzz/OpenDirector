@@ -20,6 +20,7 @@ from opendirector.application.providers.tool_models import tool_model_setup
 from opendirector.application.providers.model_availability import ModelAvailability, tool_request
 from opendirector.application.media_tools.tool_image_inputs import image_execution, image_request_parameters, local_image_resize, validate_image_sources
 from opendirector.domain.providers.capabilities import LABELS
+from opendirector.domain.providers.h3_weights import video_weights_id
 from opendirector.domain.providers.capability_messages import MissingToolModelError
 from opendirector.domain.media.image_inputs import image_input_policy
 from opendirector.domain.generation import GenerationError
@@ -179,8 +180,8 @@ class ToolTasks(ToolTaskLifecycle):
                                  for item, configs in served.items()}, 'tools': tools, 'selectionPreview': selection,
                 'availabilityRevision': self.availability.list()['revision']}
 
-    def _model(self, capability, chosen):
-        candidates = self.providers().get(capability, [])
+    def _model(self, capability, chosen, *, accepted=False):
+        candidates = self.configs.list() if accepted and chosen else self.providers().get(capability, [])
         if capability == 'audio.transcribe' and not chosen:
             candidates = self._transcription_candidates(candidates)
         public = next((item for item in candidates if item['id'] == chosen), None) if chosen else (candidates[0] if candidates else None)
@@ -469,8 +470,8 @@ class ToolTasks(ToolTaskLifecycle):
                 continue
             parameters_to_check = [{}]
             if capability in {'video.first_frame', 'video.edit'}:
-                video_plan = video_execution(spec.id, parameters, records[source_ids[0]],
-                                             adapter=adapter_for(config), capability=capability)
+                video_plan = video_execution(spec.id, parameters, records[source_ids[0]], adapter=adapter_for(config),
+                                             capability=capability, weights=config.get('videoWeights'))
                 if video_plan is not None:
                     parameters_to_check = video_plan['requests']
             if capability == image_capability:
@@ -584,9 +585,10 @@ class ToolTasks(ToolTaskLifecycle):
                         # This task accepted a transparent background. A model
                         # added later cannot turn it into a new remote request.
                         raise ProjectError('本次拆分保留透明背景。', 409)
-                    config, adapter = self._model(capability, task['modelConfigIds'].get(capability))
                     frozen = task.get('modelSnapshots', {}).get(capability)
-                    if frozen and any(config.get(key) != frozen.get(key) for key in ('id', 'modelId', 'url', 'protocol', 'connectionType', 'videoAdapter')):
+                    config, adapter = self._model(capability, task['modelConfigIds'].get(capability), accepted=frozen is not None)
+                    if frozen and (any(config.get(key) != frozen.get(key) for key in ('id', 'modelId', 'url', 'protocol', 'connectionType', 'videoAdapter'))
+                                   or video_weights_id(config.get('videoWeights')) != video_weights_id(frozen.get('videoWeights'))):
                         raise ProjectError('已接受工具任务的模型配置已变化，请新建尝试。', 409)
                     # Runtime credentials remain separate; execution options
                     # come from acceptance, not later configuration edits.

@@ -5652,6 +5652,12 @@
               "result_not_adoptable",
               "image_quality_unsupported",
               "h3_timeline_guides_source_limit",
+              "h3_weights_invalid",
+              "h3_weights_fasth3_sampling",
+              "h3_weights_fasth3_family",
+              "h3_weights_task_partition",
+              "h3_weights_task_unsupported",
+              "h3_weights_continuation_mismatch",
               "keyframe_unsupported",
               "keyframe_mode",
               "keyframe_kind",
@@ -8822,6 +8828,39 @@
         "title": "GroupSavePlanCommand",
         "type": "object"
       },
+      "H3Lora": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "Adapter name sent to the service.",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "description": "Adapter file path on the vLLM-Omni server.",
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          },
+          "scale": {
+            "default": 1.0,
+            "description": "Multiplier applied on top of the adapter's own alpha/rank scaling.",
+            "maximum": 10,
+            "minimum": 0,
+            "title": "Scale",
+            "type": "number"
+          }
+        },
+        "required": [
+          "name",
+          "path"
+        ],
+        "title": "H3Lora",
+        "type": "object"
+      },
       "H3Segment": {
         "additionalProperties": false,
         "properties": {
@@ -11977,6 +12016,18 @@
             "default": null,
             "description": "Supported video generation capabilities."
           },
+          "videoWeights": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/VideoWeights"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Declared H3 weights: LoRA adapters and the sampling fields every job sends."
+          },
           "id": {
             "description": "Stable object ID.",
             "format": "uuid",
@@ -12176,6 +12227,18 @@
             "default": null,
             "description": "Supported video generation capabilities."
           },
+          "videoWeights": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/VideoWeights"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Declared H3 weights: LoRA adapters and the sampling fields every job sends."
+          },
           "apiKey": {
             "anyOf": [
               {
@@ -12361,6 +12424,18 @@
             ],
             "default": null,
             "description": "Supported video generation capabilities."
+          },
+          "videoWeights": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/VideoWeights"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Declared H3 weights: LoRA adapters and the sampling fields every job sends."
           }
         },
         "required": [
@@ -21069,7 +21144,7 @@
               }
             ],
             "default": null,
-            "description": "Fixed sampling seed for FastH3. Ordinary FastH3 jobs draw a seed when omitted.",
+            "description": "Fixed sampling seed for H3 on vLLM-Omni. FastH3 jobs draw one when omitted; native MiniMax-H3 jobs send it only when set.",
             "title": "Seed"
           },
           "generateAudio": {
@@ -21382,6 +21457,138 @@
           "payload"
         ],
         "title": "VideoTrimCommand",
+        "type": "object"
+      },
+      "VideoWeights": {
+        "additionalProperties": false,
+        "properties": {
+          "partition": {
+            "anyOf": [
+              {
+                "enum": [
+                  "fl2va",
+                  "ref2va",
+                  "combined"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The server's --task-type; null keeps the adapter's video modes.",
+            "title": "Partition"
+          },
+          "tasks": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "t2va",
+                    "fl2va",
+                    "ref2va"
+                  ],
+                  "type": "string"
+                },
+                "maxItems": 3,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "H3 tasks the active weights serve; null serves every task of the partition.",
+            "title": "Tasks"
+          },
+          "delivery": {
+            "default": "request",
+            "description": "request sends lora with each job; server_merged means the server merged it at startup.",
+            "enum": [
+              "request",
+              "server_merged"
+            ],
+            "title": "Delivery",
+            "type": "string"
+          },
+          "lora": {
+            "default": [],
+            "description": "Server-local adapter activated by each request.",
+            "items": {
+              "$ref": "#/$defs/H3Lora"
+            },
+            "maxItems": 1,
+            "title": "Lora",
+            "type": "array"
+          },
+          "numInferenceSteps": {
+            "anyOf": [
+              {
+                "maximum": 1000,
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Denoising updates sent as num_inference_steps; null omits the field.",
+            "title": "Numinferencesteps"
+          },
+          "flowShift": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 100,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Video sigma shift sent as flow_shift; null omits the field.",
+            "title": "Flowshift"
+          },
+          "audioFlowShift": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 100,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Audio sigma shift sent as extra_params.audio_flow_shift; null omits it.",
+            "title": "Audioflowshift"
+          },
+          "sampler": {
+            "anyOf": [
+              {
+                "enum": [
+                  "euler",
+                  "res_multistep",
+                  "heun",
+                  "dpmpp_2m"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Sampler sent as extra_params.sampler; null omits it.",
+            "title": "Sampler"
+          }
+        },
+        "title": "VideoWeights",
         "type": "object"
       },
       "ViewState": {
@@ -29283,6 +29490,12 @@
               "result_not_adoptable",
               "image_quality_unsupported",
               "h3_timeline_guides_source_limit",
+              "h3_weights_invalid",
+              "h3_weights_fasth3_sampling",
+              "h3_weights_fasth3_family",
+              "h3_weights_task_partition",
+              "h3_weights_task_unsupported",
+              "h3_weights_continuation_mismatch",
               "keyframe_unsupported",
               "keyframe_mode",
               "keyframe_kind",
@@ -32544,6 +32757,39 @@
           "payload"
         ],
         "title": "GroupSavePlanCommand",
+        "type": "object"
+      },
+      "H3Lora": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "Adapter name sent to the service.",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "description": "Adapter file path on the vLLM-Omni server.",
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          },
+          "scale": {
+            "default": 1.0,
+            "description": "Multiplier applied on top of the adapter's own alpha/rank scaling.",
+            "maximum": 10,
+            "minimum": 0,
+            "title": "Scale",
+            "type": "number"
+          }
+        },
+        "required": [
+          "name",
+          "path"
+        ],
+        "title": "H3Lora",
         "type": "object"
       },
       "H3Segment": {
@@ -35832,6 +36078,18 @@
             "default": null,
             "description": "Supported video generation capabilities."
           },
+          "videoWeights": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/VideoWeights"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Declared H3 weights: LoRA adapters and the sampling fields every job sends."
+          },
           "id": {
             "description": "Stable object ID.",
             "format": "uuid",
@@ -36021,6 +36279,18 @@
             ],
             "default": null,
             "description": "Supported video generation capabilities."
+          },
+          "videoWeights": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/VideoWeights"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Declared H3 weights: LoRA adapters and the sampling fields every job sends."
           },
           "apiKey": {
             "anyOf": [
@@ -36213,6 +36483,18 @@
             ],
             "default": null,
             "description": "Supported video generation capabilities."
+          },
+          "videoWeights": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/VideoWeights"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Declared H3 weights: LoRA adapters and the sampling fields every job sends."
           }
         },
         "required": [
@@ -45238,7 +45520,7 @@
               }
             ],
             "default": null,
-            "description": "Fixed sampling seed for FastH3. Ordinary FastH3 jobs draw a seed when omitted.",
+            "description": "Fixed sampling seed for H3 on vLLM-Omni. FastH3 jobs draw one when omitted; native MiniMax-H3 jobs send it only when set.",
             "title": "Seed"
           },
           "generateAudio": {
@@ -45560,6 +45842,138 @@
           "payload"
         ],
         "title": "VideoTrimCommand",
+        "type": "object"
+      },
+      "VideoWeights": {
+        "additionalProperties": false,
+        "properties": {
+          "partition": {
+            "anyOf": [
+              {
+                "enum": [
+                  "fl2va",
+                  "ref2va",
+                  "combined"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The server's --task-type; null keeps the adapter's video modes.",
+            "title": "Partition"
+          },
+          "tasks": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "t2va",
+                    "fl2va",
+                    "ref2va"
+                  ],
+                  "type": "string"
+                },
+                "maxItems": 3,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "H3 tasks the active weights serve; null serves every task of the partition.",
+            "title": "Tasks"
+          },
+          "delivery": {
+            "default": "request",
+            "description": "request sends lora with each job; server_merged means the server merged it at startup.",
+            "enum": [
+              "request",
+              "server_merged"
+            ],
+            "title": "Delivery",
+            "type": "string"
+          },
+          "lora": {
+            "default": [],
+            "description": "Server-local adapter activated by each request.",
+            "items": {
+              "$ref": "#/$defs/H3Lora"
+            },
+            "maxItems": 1,
+            "title": "Lora",
+            "type": "array"
+          },
+          "numInferenceSteps": {
+            "anyOf": [
+              {
+                "maximum": 1000,
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Denoising updates sent as num_inference_steps; null omits the field.",
+            "title": "Numinferencesteps"
+          },
+          "flowShift": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 100,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Video sigma shift sent as flow_shift; null omits the field.",
+            "title": "Flowshift"
+          },
+          "audioFlowShift": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 100,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Audio sigma shift sent as extra_params.audio_flow_shift; null omits it.",
+            "title": "Audioflowshift"
+          },
+          "sampler": {
+            "anyOf": [
+              {
+                "enum": [
+                  "euler",
+                  "res_multistep",
+                  "heun",
+                  "dpmpp_2m"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Sampler sent as extra_params.sampler; null omits it.",
+            "title": "Sampler"
+          }
+        },
+        "title": "VideoWeights",
         "type": "object"
       },
       "ViewState": {

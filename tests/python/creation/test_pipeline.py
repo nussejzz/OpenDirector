@@ -2,6 +2,7 @@
 
 from test_creation_canvas_service import make_project_case
 import asyncio
+import subprocess
 from uuid import UUID, uuid4, uuid5
 
 import pytest
@@ -235,6 +236,148 @@ async def check_pipeline_concurrent_branches_and_default_cache_reuse(project):
         assert provider.calls.count('branch-left') == 2
         assert provider.calls.count('branch-right') == 2
         assert provider.calls.count('merge-v2') == 2
+    finally:
+        await pipelines.close()
+        await generation.close()
+
+
+@pytest.mark.anyio
+@pytest.mark.requires_ffmpeg
+async def test_a_cached_step_runs_again_after_its_model_connection_changes(project, tmp_path):
+    store, pid, session = project
+    clip = tmp_path / 'clip.mp4'
+    subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=32x32:r=24',
+                    '-frames:v', '24', '-pix_fmt', 'yuv420p', str(clip)], check=True)
+
+    class VideoProvider(StubProvider):
+        async def generate(self, config, task, submitted):
+            self.calls.append(task['prompt'])
+            return 'mp4', clip.read_bytes()
+
+    generation, pipelines, _ = _make_runtime(project, VideoProvider())
+    url, model = 'http://127.0.0.1:8000/v1', 'MiniMaxAI/MiniMax-H3'
+
+    def connect(url=url, adapter='auto', model_id=model, protocol='vllm_omni', config_id=None):
+        return generation.configs.save('video', url, model_id, '', config_id, connection_type='self_hosted',
+                                       protocol=protocol, auth_mode='none', video_adapter=adapter)
+
+    config = connect()
+    item, spec = media(project, 'video', title='Shot', purpose='generation')
+    assert send(store, pid, 'generationSpec.update', session=session, versions=[ver('generation_spec', spec)],
+                spec=spec.model_copy(update={'prompt': 'Shot', 'modelConfigId': UUID(config['id'])})).status == 'applied'
+    scope = SelectionPipelineScope(kind='selection', itemIds=[item.id])
+    await generation.start()
+    await pipelines.start()
+    try:
+        start = parse_command({
+            'type': 'pipeline.start', 'projectId': str(pid), 'commandId': str(uuid4()),
+            'payload': {'scope': scope.model_dump(mode='json')},
+        })
+        await generation.execute(start, session=session)
+        assert (await _wait_pipeline(pipelines, pid, start.commandId))['status'] == 'succeeded'
+
+        async def cached(**connection):
+            connect(config_id=config['id'], **connection)
+            return (await pipelines.plan(pid, scope))['steps'][0]['cached']
+
+        assert await cached()
+        assert not await cached(adapter='standard')
+        assert not await cached(url='http://127.0.0.1:8001/v1')
+        assert not await cached(model_id='MiniMaxAI/MiniMax-H3-Other')
+        assert not await cached(protocol='comfyui')
+        assert await cached()
+    finally:
+        await pipelines.close()
+        await generation.close()
+
+
+@pytest.mark.anyio
+async def test_a_connection_change_reruns_the_steps_downstream_of_it(project):
+    store, pid, session = project
+    generation, pipelines, config = _make_runtime(project, StubProvider())
+    other = generation.configs.save('agent', 'http://127.0.0.1:12346/v1', 'second-agent', '',
+                                    connection_type='self_hosted', protocol='openai', auth_mode='none')
+    first, _ = _make_text_node(project, config, 'outline')
+    second, second_spec = _make_text_node(project, other, 'expand')
+    _link(project, first, second, second_spec)
+    scope = SelectionPipelineScope(kind='selection', itemIds=[first.id, second.id])
+    await generation.start()
+    await pipelines.start()
+    try:
+        start = parse_command({
+            'type': 'pipeline.start', 'projectId': str(pid), 'commandId': str(uuid4()),
+            'payload': {'scope': scope.model_dump(mode='json')},
+        })
+        await generation.execute(start, session=session)
+        assert (await _wait_pipeline(pipelines, pid, start.commandId))['status'] == 'succeeded'
+
+        async def plan(model_id=None):
+            if model_id:
+                generation.configs.save('agent', 'http://127.0.0.1:12345/v1', model_id, '', config['id'],
+                                        connection_type='self_hosted', protocol='openai', auth_mode='none')
+            return {step['itemId']: step for step in (await pipelines.plan(pid, scope))['steps']}
+
+        before = await plan()
+        assert before[str(first.id)]['cached'] and before[str(second.id)]['cached']
+        changed = await plan('other-agent')
+        assert not changed[str(first.id)]['cached'] and not changed[str(second.id)]['cached']
+        assert changed[str(second.id)]['inputFingerprint'] != before[str(second.id)]['inputFingerprint']
+        assert (await plan('test-agent')) == before
+        generation.configs.delete(config['id'])
+        removed = await plan()
+        assert removed[str(first.id)]['cached'] and removed[str(second.id)]['cached']
+    finally:
+        await pipelines.close()
+        await generation.close()
+
+
+@pytest.mark.anyio
+@pytest.mark.requires_ffmpeg
+async def test_a_cached_step_runs_again_after_its_declared_weights_change(project, tmp_path):
+    store, pid, session = project
+    clip = tmp_path / 'clip.mp4'
+    subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=32x32:r=24',
+                    '-frames:v', '24', '-pix_fmt', 'yuv420p', str(clip)], check=True)
+
+    class VideoProvider(StubProvider):
+        async def generate(self, config, task, submitted):
+            self.calls.append(task['prompt'])
+            return 'mp4', clip.read_bytes()
+
+    generation, pipelines, _ = _make_runtime(project, VideoProvider())
+    turbo = {'lora': [{'name': 'turbo', 'path': '/models/minimax_h3_fl2v_turbo_4step_v1.2_768p_bf16.safetensors', 'scale': 1.0}],
+             'numInferenceSteps': 4, 'flowShift': 6.0, 'audioFlowShift': 3.0}
+
+    def connect(weights, config_id=None):
+        return generation.configs.save('video', 'http://127.0.0.1:8000/v1', 'MiniMaxAI/MiniMax-H3', '', config_id,
+                                       connection_type='self_hosted', protocol='vllm_omni', auth_mode='none',
+                                       video_weights=weights, weights_supplied=True)
+
+    config = connect(turbo)
+    item, spec = media(project, 'video', title='Shot', purpose='generation')
+    assert send(store, pid, 'generationSpec.update', session=session, versions=[ver('generation_spec', spec)],
+                spec=spec.model_copy(update={'prompt': 'Shot', 'modelConfigId': UUID(config['id'])})).status == 'applied'
+    scope = SelectionPipelineScope(kind='selection', itemIds=[item.id])
+    await generation.start()
+    await pipelines.start()
+    try:
+        start = parse_command({
+            'type': 'pipeline.start', 'projectId': str(pid), 'commandId': str(uuid4()),
+            'payload': {'scope': scope.model_dump(mode='json')},
+        })
+        await generation.execute(start, session=session)
+        assert (await _wait_pipeline(pipelines, pid, start.commandId))['status'] == 'succeeded'
+
+        async def cached(weights):
+            connect(weights, config['id'])
+            return (await pipelines.plan(pid, scope))['steps'][0]['cached']
+
+        assert await cached(turbo)
+        assert await cached({**turbo, 'partition': 'fl2va', 'tasks': ['t2va']})
+        assert not await cached({**turbo, 'numInferenceSteps': 8})
+        assert not await cached(None)
+        assert not await cached({'partition': 'fl2va'})
+        assert await cached(turbo)
     finally:
         await pipelines.close()
         await generation.close()

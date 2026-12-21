@@ -1,7 +1,5 @@
 import asyncio
 import base64
-from email.parser import BytesParser
-from email.policy import default
 import io
 import json
 from pathlib import Path
@@ -28,10 +26,12 @@ from opendirector.infrastructure.model_configs import ModelConfigs
 from opendirector.integrations.providers import GenerationProviders
 from opendirector.integrations.reference_inputs import generation_references
 from opendirector.integrations.capability_probe import CapabilityProbe
-from opendirector.integrations.vllm_omni import VllmOmniGeneration, generation_fields, video_frame_parameters
+from opendirector.integrations.vllm_omni import (VllmOmniGeneration, capability_parameters, generation_fields,
+                                                 video_frame_parameters)
 from opendirector.integrations.volcengine import VolcengineGeneration
 from test_model_availability import document
 from test_creation_canvas_service import send, ver
+from fake_omni_h3 import FakeOmni
 from opendirector_api.main import create_app
 from opendirector_api.localization import localized_error_for_language
 
@@ -49,20 +49,6 @@ def png():
 
 def data_uri(data, mime):
     return f'data:{mime};base64,' + base64.b64encode(data).decode()
-
-
-def multipart(request):
-    request.read()
-    message = BytesParser(policy=default).parsebytes(
-        b'Content-Type: ' + request.headers['content-type'].encode() + b'\r\n\r\n' + request.content)
-    fields, files = {}, []
-    for part in message.iter_parts():
-        name = part.get_param('name', header='content-disposition')
-        if part.get_filename():
-            files.append((name, part.get_filename(), part.get_content_type()))
-        else:
-            fields[name] = part.get_content()
-    return fields, files
 
 
 def test_h3_profile_follows_the_served_model_on_any_host():
@@ -115,36 +101,6 @@ def test_request_form_per_mode():
         assert [(name, upload[0], upload[2]) for name, upload in uploads] == files
         assert fields['num_frames'] == '120' and 'quality' not in fields
         assert fields.get('size') == ('1344x768' if mode == 'continuation' else None)
-
-
-class FakeOmni:
-    """The async /v1/videos job API with a per-server latent cache of finished jobs."""
-
-    def __init__(self, video):
-        self.video, self.jobs, self.posts, self.cached = video, {}, [], set()
-
-    def __call__(self, request):
-        assert request.headers['authorization'] == 'Bearer token'
-        path = request.url.path
-        if request.method == 'POST' and path == '/v1/videos':
-            fields, files = multipart(request)
-            extra = json.loads(fields['extra_params'])
-            self.posts.append((fields, files))
-            if 'continue_from' in extra and extra['continue_from'] not in self.cached:
-                return httpx.Response(400, json={'detail': f"continue_from video {extra['continue_from']!r} is unknown or has not completed."})
-            job = f'video_gen_{len(self.posts)}'
-            self.jobs[job] = 0
-            return httpx.Response(200, json={'id': job, 'status': 'queued'})
-        job = path.split('/')[3]
-        if path.endswith('/content'):
-            return httpx.Response(200, content=self.video)
-        if request.method == 'DELETE':
-            return httpx.Response(200, json={'id': job, 'deleted': True})
-        self.jobs[job] += 1
-        if self.jobs[job] < 2:
-            return httpx.Response(200, json={'id': job, 'status': 'in_progress'})
-        self.cached.add(job)
-        return httpx.Response(200, json={'id': job, 'status': 'completed'})
 
 
 def make_project_case(tmp_path):
@@ -441,6 +397,31 @@ def test_t2va_sends_aspect_ratio_with_and_without_size():
     assert extra == {'task': 't2va', 'aspect_ratio': '16:9'}
     _, extra = generation_fields(sized_parameters, 'first_frame', has_images=True)
     assert extra == {'task': 'fl2va'}
+
+
+def test_native_h3_sends_a_seed_only_when_the_node_sets_one(project):
+    store, value, session, _ = project
+    configs = ModelConfigs(store.local.repository)
+    config = configs.save('video', H3['url'], H3['modelId'], 'token', connection_type='self_hosted', protocol='vllm_omni', auth_mode='bearer')
+    manager = CreationGeneration(store, configs)
+
+    async def submitted(_):
+        pass
+
+    sent = []
+    for parameters in ({'videoMode': 'first_frame'}, {'videoMode': 'first_frame', 'seed': 1101}):
+        task, _, _ = prepare_command(manager, (store, value['id'], session), config, prompt='A lighthouse at dusk',
+                                     parameters=parameters)
+        server = FakeOmni(b'mp4')
+        providers = GenerationProviders(manager.store, httpx.MockTransport(server), poll_interval=0)
+        assert asyncio.run(providers.generate(configs.resolve(config['id'], 'video'), task, submitted)) == ('mp4', b'mp4')
+        [(fields, _)] = server.posts
+        sent.append((manager.get_job(value['id'], task['id']), task, fields))
+    (unset_job, unset, unset_fields), (fixed_job, fixed, fixed_fields) = sent
+    assert 'seed' not in unset['parameters'] and 'seed' not in unset_fields and unset_job.execution.seed is None
+    assert fixed['parameters']['seed'] == 1101 and fixed_job.execution.seed == 1101
+    assert fixed_fields == {**unset_fields, 'seed': '1101'}
+    assert capability_parameters(*generation_fields(fixed['parameters'], 'first_frame'))['seed'] == 1101
 
 
 @pytest.mark.parametrize('option', ['-fps_mode', '-vsync'])

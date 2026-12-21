@@ -80,7 +80,7 @@ class VideoParameters(Contract):
     h3Segment: H3Segment | None = Field(default=None, exclude_if=lambda value: value is None,
         description='Native H3 source-video segment and optional timeline guides.')
     seed: int | None = Field(default=None, strict=True, ge=0, le=2**31 - 1, exclude_if=lambda value: value is None,
-        description='Fixed sampling seed for FastH3. Ordinary FastH3 jobs draw a seed when omitted.')
+        description='Fixed sampling seed for H3 on vLLM-Omni. FastH3 jobs draw one when omitted; native MiniMax-H3 jobs send it only when set.')
     generateAudio: bool = Field(default=True, description='Include audio; value must be allowed by model inputRules.generateAudioOptions.')
     videoMode: VideoMode = Field(default='first_frame', description='Video generation input mode.')
     autoDuration: bool = Field(default=False, exclude_if=lambda value: not value, description='Let the video model select the duration.')

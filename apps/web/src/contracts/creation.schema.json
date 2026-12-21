@@ -21056,7 +21056,7 @@
               }
             ],
             "default": null,
-            "description": "Fixed sampling seed for FastH3. Ordinary FastH3 jobs draw a seed when omitted.",
+            "description": "Fixed sampling seed for H3 on vLLM-Omni. FastH3 jobs draw one when omitted; native MiniMax-H3 jobs send it only when set.",
             "title": "Seed"
           },
           "generateAudio": {
@@ -45212,7 +45212,7 @@
               }
             ],
             "default": null,
-            "description": "Fixed sampling seed for FastH3. Ordinary FastH3 jobs draw a seed when omitted.",
+            "description": "Fixed sampling seed for H3 on vLLM-Omni. FastH3 jobs draw one when omitted; native MiniMax-H3 jobs send it only when set.",
             "title": "Seed"
           },
           "generateAudio": {

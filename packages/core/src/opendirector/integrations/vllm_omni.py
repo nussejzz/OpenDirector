@@ -55,6 +55,8 @@ def generation_fields(parameters, mode, *, has_images=False, has_audio=False, co
         # H3 requires aspect_ratio for t2va without continue_from, even with an explicit size.
         ratio = parameters.get('ratio')
         extra['aspect_ratio'] = ratio if ratio in RATIOS else '16:9'
+    if 'seed' in parameters:
+        fields['seed'] = parameters['seed']
     return fields, extra
 
 

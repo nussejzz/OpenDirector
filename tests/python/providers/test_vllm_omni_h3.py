@@ -27,7 +27,8 @@ from opendirector.infrastructure.local_projects import LocalProjects
 from opendirector.infrastructure.model_configs import ModelConfigs
 from opendirector.integrations.providers import GenerationProviders
 from opendirector.integrations.capability_probe import CapabilityProbe
-from opendirector.integrations.vllm_omni import VllmOmniGeneration, generation_fields, video_frame_parameters
+from opendirector.integrations.vllm_omni import (VllmOmniGeneration, capability_parameters, generation_fields,
+                                                 video_frame_parameters)
 from opendirector.integrations.volcengine import VolcengineGeneration
 from test_model_availability import document
 from test_creation_canvas_service import send, ver
@@ -304,6 +305,31 @@ def test_t2va_sends_aspect_ratio_with_and_without_size():
     assert extra == {'task': 't2va', 'aspect_ratio': '16:9'}
     _, extra = generation_fields(sized_parameters, 'first_frame', has_images=True)
     assert extra == {'task': 'fl2va'}
+
+
+def test_native_h3_sends_a_seed_only_when_the_node_sets_one(project):
+    store, value, session, _ = project
+    configs = ModelConfigs(store.local.repository)
+    config = configs.save('video', H3['url'], H3['modelId'], 'token', connection_type='self_hosted', protocol='vllm_omni', auth_mode='bearer')
+    manager = CreationGeneration(store, configs)
+
+    async def submitted(_):
+        pass
+
+    sent = []
+    for parameters in ({'videoMode': 'first_frame'}, {'videoMode': 'first_frame', 'seed': 1101}):
+        task, _, _ = prepare_command(manager, (store, value['id'], session), config, prompt='A lighthouse at dusk',
+                                     parameters=parameters)
+        server = FakeOmni(b'mp4')
+        providers = GenerationProviders(manager.store, httpx.MockTransport(server), poll_interval=0)
+        assert asyncio.run(providers.generate(configs.resolve(config['id'], 'video'), task, submitted)) == ('mp4', b'mp4')
+        [(fields, _)] = server.posts
+        sent.append((manager.get_job(value['id'], task['id']), task, fields))
+    (unset_job, unset, unset_fields), (fixed_job, fixed, fixed_fields) = sent
+    assert 'seed' not in unset['parameters'] and 'seed' not in unset_fields and unset_job.execution.seed is None
+    assert fixed['parameters']['seed'] == 1101 and fixed_job.execution.seed == 1101
+    assert fixed_fields == {**unset_fields, 'seed': '1101'}
+    assert capability_parameters(*generation_fields(fixed['parameters'], 'first_frame'))['seed'] == 1101
 
 
 @pytest.mark.parametrize('option', ['-fps_mode', '-vsync'])

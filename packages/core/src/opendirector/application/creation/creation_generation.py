@@ -408,6 +408,8 @@ class CreationGeneration(GenerationRuntime):
             if rules['profile'] in {'vllm-omni-h3', 'fasth3-omni'} and 'duration' in params:
                 segment_frames = params.get('num_frames') if rules['profile'] == 'fasth3-omni' and spec.parameters.h3Segment is not None else None
                 params.update(video_frame_parameters(params['duration'], params.get('fps', FPS), segment_frames))
+            if rules['profile'] == 'vllm-omni-h3' and spec.parameters.seed is not None:
+                params['seed'] = spec.parameters.seed
         if spec.kind in {'image', 'video'} and config['protocol'] == 'volcengine':
             params['watermark'] = not self.settings.get()['removeWatermark']
         if spec.kind == 'image' and input_rules(config)['profile'] == 'moss-image':

@@ -20,6 +20,7 @@ from opendirector.application.media_tools.tool_video_inputs import video_executi
 from opendirector.domain.creation.commands import command_fingerprint, parse_command
 from opendirector.domain.creation.generation import InputSnapshot, Job
 from opendirector.domain.providers.capabilities import VideoEditRequest, VideoRequest
+from opendirector.domain.generation import GenerationError
 from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.creation_projects import CreationProjects
 from opendirector.infrastructure.local_projects import LocalProjects
@@ -686,3 +687,105 @@ def test_declaring_only_a_partition_later_keeps_continuation_reuse_and_recovery(
                     'model': H3['modelId'], 'parameters': job.adapterParameters}
 
     assert continuation_source(Store(), 'project', {'name': 'Hop 1', 'generationTaskId': str(job.id)}, declared) == 'video_gen_1'
+
+
+@pytest.mark.parametrize('name,steps,shift,tasks,partition', [
+    ('minimax_h3_fl2v_turbo_4step_v0.1.safetensors', 4, 12.0, ['t2va', 'fl2va'], None),
+    ('minimax_h3_fl2v_turbo_4step_v1.0_768p_bf16.safetensors', 4, 6.0, ['t2va', 'fl2va'], None),
+    ('minimax_h3_fl2v_turbo_4step_v1.1_768p_bf16.safetensors', 4, 6.0, ['t2va', 'fl2va'], None),
+    ('minimax_h3_fl2v_turbo_4step_v1.2_768p_bf16.safetensors', 4, 6.0, ['t2va', 'fl2va'], None),
+    ('minimax_h3_fl2v_turbo_8step_v1.0_bf16.safetensors', 8, 12.0, ['t2va', 'fl2va'], None),
+    ('minimax_h3_fl2v_turbo_8step_v1.0_768p_bf16.safetensors', 8, 6.0, ['t2va', 'fl2va'], None),
+    ('minimax_h3_fl2v_turbo_8step_v1.2_768p_bf16.safetensors', 8, 12.0, ['t2va', 'fl2va'], None),
+    ('minimax_h3_ref2v_turbo_4step_v0.1_bf16.safetensors', 4, 12.0, ['ref2va'], 'ref2va'),
+    ('minimax_h3_ref2v_turbo_8step_v1.0_768p_bf16.safetensors', 8, 6.0, ['ref2va'], 'ref2va'),
+])
+def test_lightx2v_turbo_files_prefill_their_published_contract(name, steps, shift, tasks, partition):
+    from opendirector.domain.providers.h3_weight_presets import weight_preset
+    result = weight_preset({'lora': [{'name': 'turbo', 'path': f'/models/{name}', 'scale': 1.0}]})
+    assert result['preset'] == 'lightx2v_turbo'
+    assert result['prefill'] == {'numInferenceSteps': steps, 'flowShift': shift, 'audioFlowShift': 3.0, 'tasks': tasks,
+                                 **({'partition': partition} if partition else {})}
+    assert {'turbo_lora_path', 'turbo_scale'} <= set(result['warnings'])
+    assert ('turbo_ref2v_partition' in result['warnings']) == (partition == 'ref2va')
+
+
+@pytest.mark.parametrize('weights,preset,prefill,warnings', [
+    ({'lora': [{'name': 'p', 'path': '/m/pika_h3_flex_turbo_4step_ref2va.safetensors', 'scale': 1.0}]}, 'pika_flex_turbo',
+     {'partition': 'ref2va', 'numInferenceSteps': 4, 'flowShift': 12.0, 'audioFlowShift': 3.0}, ['pika_partition', 'pika_buffer_rank']),
+    ({'lora': [{'name': 'p', 'path': '/m/pika_h3_flex_turbo_6step_hd_fl2va_lite_r32.safetensors', 'scale': 1.0}]}, 'pika_flex_turbo',
+     {'partition': 'fl2va', 'numInferenceSteps': 6, 'flowShift': 6.0, 'audioFlowShift': 3.0}, ['pika_partition']),
+    ({'partition': 'ref2va', 'lora': [{'name': 'p', 'path': '/m/pika_h3_flex_turbo_8step_draft_fl2va.safetensors', 'scale': 1.0}]},
+     'pika_flex_turbo', {'partition': 'fl2va', 'numInferenceSteps': 8, 'flowShift': 6.0, 'audioFlowShift': 3.0},
+     ['pika_partition', 'pika_buffer_rank', 'partition_mismatch']),
+    ({'partition': 'ref2va', 'lora': [{'name': 't', 'path': '/m/minimax_h3_fl2v_turbo_8step_v1.2_768p_bf16.safetensors', 'scale': 1.3}]},
+     'lightx2v_turbo', {'numInferenceSteps': 8, 'flowShift': 12.0, 'audioFlowShift': 3.0, 'tasks': ['ref2va']},
+     ['turbo_lora_path', 'turbo_scale']),
+    ({'partition': 'ref2va', 'lora': [{'name': 't', 'path': '/m/minimax_h3_fl2v_turbo_4step_v1.0_768p_bf16.safetensors', 'scale': 1.0}]},
+     'lightx2v_turbo', {'numInferenceSteps': 4, 'flowShift': 6.0, 'audioFlowShift': 3.0, 'tasks': ['t2va', 'fl2va']},
+     ['turbo_lora_path', 'turbo_scale', 'turbo_fl2v_ref2va']),
+    ({'lora': [{'name': 't', 'path': '/m/minimax_h3_fl2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors', 'scale': 1.0}]},
+     'lightx2v_turbo', {}, ['turbo_diffusers_file']),
+    ({'lora': [{'name': 'f', 'path': '/m/minimax_h3_t2va_flashgen_4step_v1.0_768p_bf16.safetensors', 'scale': 1.0}]}, 'flashgen',
+     {'numInferenceSteps': 4, 'tasks': ['t2va'], 'partition': 'fl2va'}, ['flashgen_runtime', 'step_execution_steps']),
+    ({'partition': 'ref2va', 'lora': [{'name': 'f', 'path': '/m/flashgen_v2_ref2va.safetensors', 'scale': 0.5}]}, 'flashgen',
+     {}, ['flashgen_runtime', 'flashgen_v2', 'step_execution_steps']),
+    ({'lora': [{'name': 'f', 'path': '/m/minimax_h3_t2va_flashgen_4step_v1.1_768p_bf16.safetensors', 'scale': 0.5}]}, 'flashgen',
+     {}, ['flashgen_runtime', 'flashgen_v2', 'step_execution_steps']),
+    ({'lora': [{'name': 'a', 'path': '/m/MiniMax-H3-Ref2VA-Acc-8Step.safetensors', 'scale': 0.7}]}, 'pai_acc',
+     {'partition': 'ref2va', 'numInferenceSteps': 8, 'flowShift': 12.0, 'audioFlowShift': 3.0, 'sampler': 'euler',
+      'lora': [{'name': 'a', 'path': '/m/MiniMax-H3-Ref2VA-Acc-8Step.safetensors', 'scale': 1.0}]}, ['pai_limits']),
+    ({'lora': [{'name': 's', 'path': '/m/ink_style.safetensors', 'scale': 0.8}]}, 'custom', {}, ['custom_unchecked']),
+    ({'numInferenceSteps': 8}, 'server_fixed', {}, ['server_fixed_lora']),
+    (None, 'base', {}, []),
+])
+def test_presets_prefill_and_warn_without_refusing(project, weights, preset, prefill, warnings):
+    from opendirector.domain.providers.h3_weight_presets import weight_preset
+    assert weight_preset(weights) == {'preset': preset, 'prefill': prefill, 'warnings': warnings}
+    if weights:
+        configs = project[3]
+        saved = configs.save('video', f'http://gpu-{len(configs.list())}:8000/v1', H3['modelId'], 'token', video_weights=weights, **SELF_HOSTED)
+        assert saved['videoWeights']['lora' if 'lora' in weights else 'numInferenceSteps']
+
+
+def test_settings_read_presets_for_drafts_only_on_h3_profiles(tmp_path):
+    headers = {'X-OpenDirector-Request': '1'}
+    draft = {'kind': 'video', 'connectionType': 'self_hosted', 'protocol': 'vllm_omni',
+             'videoWeights': {'lora': [{'name': 'p', 'path': '/m/pika_h3_flex_turbo_4step_fl2va.safetensors'}]}}
+    with TestClient(create_app(LocalProjects(tmp_path)), headers=headers) as client:
+        native = client.post('/api/model-configs/h3-weights', json={**draft, 'modelId': H3['modelId']}).json()
+        assert native == {'profile': 'vllm-omni-h3', 'preset': 'pika_flex_turbo', 'warnings': ['pika_partition', 'pika_buffer_rank'],
+                          'prefill': {'partition': 'fl2va', 'numInferenceSteps': 4, 'flowShift': 6.0, 'audioFlowShift': 3.0}}
+        fast = client.post('/api/model-configs/h3-weights', json={**draft, 'modelId': 'FastH3-Omni'}).json()
+        assert fast == {'profile': 'fasth3-omni', 'preset': None, 'prefill': {}, 'warnings': ['fasth3_family']}
+        ordinary = {**draft, 'videoWeights': {'lora': [{'name': 'ink', 'path': '/m/ink_style.safetensors'}]}}
+        assert client.post('/api/model-configs/h3-weights', json={**ordinary, 'modelId': 'FastH3-Omni'}).json()['warnings'] == []
+        other = client.post('/api/model-configs/h3-weights', json={**draft, 'modelId': 'wan', 'videoAdapter': 'standard'}).json()
+        assert other['profile'] == 'standard-video' and other['preset'] is None
+        secret = client.post('/api/model-configs/h3-weights', json={**draft, 'modelId': H3['modelId'], 'apiKey': 'token'})
+        assert secret.status_code == 422
+        assert client.get('/api/model-configs').json() == []
+
+
+def test_the_fake_server_holds_requests_to_the_loaded_adapter_contract(project):
+    store, _, _, configs = project
+    adapter = {'path': PIKA, 'steps': 4, 'flowShift': 12.0, 'audioFlowShift': 3.0}
+    config = configs.save('video', H3['url'], H3['modelId'], 'token', video_weights=PIKA_WEIGHTS, **SELF_HOSTED)
+    _, task = submit(project, config, parameters={'videoMode': 'reference'}, references=[picture(project)])
+
+    async def submitted(_):
+        pass
+
+    for weights, accepted in ((PIKA_WEIGHTS, True), ({**PIKA_WEIGHTS, 'numInferenceSteps': 6}, False),
+                              ({**PIKA_WEIGHTS, 'flowShift': 6.0}, False)):
+        server = FakeOmni(b'mp4', adapter=adapter)
+        providers = GenerationProviders(CreationGeneration(store, configs).store, httpx.MockTransport(server), poll_interval=0)
+        frozen = {**task, 'parameters': {**task['parameters'], 'h3Weights': {**task['parameters']['h3Weights'], **weights}}}
+        if accepted:
+            assert asyncio.run(providers.generate(configs.resolve(config['id'], 'video'), frozen, submitted)) == ('mp4', b'mp4')
+            continue
+        with pytest.raises(GenerationError) as failure:
+            asyncio.run(providers.generate(configs.resolve(config['id'], 'video'), frozen, submitted))
+        assert failure.value.details.category == 'input' and not server.jobs
+        fields, _ = server.posts[-1]
+        assert 'does not match the loaded artifact' in server.lora_refusal(fields, json.loads(fields['extra_params']))

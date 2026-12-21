@@ -38,6 +38,14 @@
       "helper": true
     },
     {
+      "file": "providers/h3_weights.mjs",
+      "httpGenerationFixture": true,
+      "lanes": [
+        "extendedHttpFixture"
+      ],
+      "note": "Requires creation_server.py --http-generation-fixture. Bilingual H3 weights in model settings: Pika preset fill, server-rule warnings, the FastH3 acceleration-file warning, save blocked while the weights or the output-spec editor has an error, save, narrowed modes and one Ref2VA request on the fake vLLM-Omni server (tests/support/fake_omni_h3.py) carrying the frozen lora and sampling fields. No real service calls."
+    },
+    {
       "file": "providers/input_admission_review.mjs",
       "fixture": true,
       "httpGenerationFixture": true,

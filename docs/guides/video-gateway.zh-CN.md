@@ -10,6 +10,8 @@ vLLM-Omni 在原版权重上提供少步数的 MiniMax-H3 适配器，例如 Pik
 
 转发层为每个请求补上服务需要的内容。FastH3 Omni 和原版 MiniMax-H3 不需要它，OpenDirector 可以直接驱动。
 
+更推荐直接在连接上声明权重（见 [H3 LoRA 指南](h3-lora.zh-CN.md)）：已受理的任务会记录实际发送的 LoRA 和采样设置，接续和流水线复用也会核对它们。转发层保留给一个地址分流到多个后端的场景。不要在两处同时声明 LoRA，转发层会覆盖连接上的字段。OpenDirector 把转发层的一个地址算作一台服务，而一个地址只能声明一个 H3 分区：经转发层接入的原版 H3 连接请不要声明分区，或改为分别连接各后端自己的地址。
+
 ## 配置
 
 在 OpenDirector 数据目录中创建 `.opendirector/video-gateway.yaml`，与 `models.json` 放在一起。可以从 [`tools/video-gateway/video-gateway.example.yaml`](../../tools/video-gateway/video-gateway.example.yaml) 开始，其中说明了每个配置项。

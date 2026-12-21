@@ -52,6 +52,11 @@ MUSIC_SECONDS_INITIAL = 30
 REFERENCE_MEDIA_SECONDS = 15
 FASTH3_MEDIA_REFERENCE_LIMIT = 12
 KEYFRAME_FPS = 24
+H3_WEIGHT_STEPS_MAX = 1000
+H3_WEIGHT_SHIFT_MAX = 100
+H3_LORA_SCALE_MAX = 10
+H3_PARTITION_TASKS = {'': ('t2va', 'fl2va', 'ref2va'), 'combined': ('t2va', 'fl2va', 'ref2va'),
+                      'fl2va': ('t2va', 'fl2va'), 'ref2va': ('ref2va',)}
 # FastH3 structure control: the control video sets the output length (long_video_mode=full up to 30 s).
 CONTROL_VIDEO_SECONDS = (4, 30)
 # Identifiers sent to a speech adapter. Stored specs may also keep a Unicode
@@ -89,6 +94,10 @@ def facts_payload():
         'referenceMediaSeconds': REFERENCE_MEDIA_SECONDS,
         'fasth3MediaReferenceLimit': FASTH3_MEDIA_REFERENCE_LIMIT,
         'keyframeFps': KEYFRAME_FPS,
+        'h3WeightStepsMax': H3_WEIGHT_STEPS_MAX,
+        'h3WeightShiftMax': H3_WEIGHT_SHIFT_MAX,
+        'h3LoraScaleMax': H3_LORA_SCALE_MAX,
+        'h3PartitionTasks': {key: list(tasks) for key, tasks in H3_PARTITION_TASKS.items()},
         'controlVideoSeconds': list(CONTROL_VIDEO_SECONDS),
         'serviceVoicePattern': SERVICE_VOICE_PATTERN,
         'storedVoicePattern': STORED_VOICE_PATTERN,

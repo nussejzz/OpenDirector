@@ -10,6 +10,8 @@ vLLM-Omni serves few-step MiniMax-H3 adapters, such as Pika Flex Turbo, from the
 
 The gateway adds what the server needs to each request. You do not need it for FastH3 Omni or for base MiniMax-H3, which OpenDirector drives directly.
 
+Prefer declaring the weights on the connection instead ([H3 LoRA guide](h3-lora.md)): accepted jobs then record the adapter and sampling they sent, and continuation and Pipeline reuse check them. Keep the gateway for routing one address to several backends. Do not declare a LoRA in both places; the gateway would overwrite the connection's fields. OpenDirector counts the gateway's one address as one server, and one address can declare one H3 partition: leave the partition of native H3 connections through the gateway undeclared, or connect to each backend at its own address.
+
 ## Configure it
 
 Create `.opendirector/video-gateway.yaml` in the OpenDirector data directory, beside `models.json`. Start from [`tools/video-gateway/video-gateway.example.yaml`](../../tools/video-gateway/video-gateway.example.yaml), which documents every key.

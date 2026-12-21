@@ -6,11 +6,13 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError, field_validator
 
 from opendirector.domain.projects import ProjectError
+from opendirector.domain.rule_facts import (
+    H3_LORA_SCALE_MAX, H3_PARTITION_TASKS, H3_WEIGHT_SHIFT_MAX, H3_WEIGHT_STEPS_MAX,
+)
 
 H3Task = Literal['t2va', 'fl2va', 'ref2va']
-Shift = Annotated[float, Field(gt=0, le=100, allow_inf_nan=False)]
-PARTITION_TASKS = {None: {'t2va', 'fl2va', 'ref2va'}, 'combined': {'t2va', 'fl2va', 'ref2va'},
-                   'fl2va': {'t2va', 'fl2va'}, 'ref2va': {'ref2va'}}
+Shift = Annotated[float, Field(gt=0, le=H3_WEIGHT_SHIFT_MAX, allow_inf_nan=False)]
+PARTITION_TASKS = {key or None: set(tasks) for key, tasks in H3_PARTITION_TASKS.items()}
 MODE_TASKS = {'first_frame': {'t2va', 'fl2va'}, 'reference': {'ref2va'}, 'continuation': {'t2va', 'ref2va'}}
 FAMILIES = {
     'lightx2v_turbo': re.compile(r'minimax_h3_(?:fl2v|ref2v)_turbo_.*\.safetensors'),
@@ -24,7 +26,7 @@ class H3Lora(BaseModel):
     model_config = ConfigDict(extra='forbid')
     name: str = Field(min_length=1, max_length=200, description='Adapter name sent to the service.')
     path: str = Field(min_length=1, max_length=4096, description='Adapter file path on the vLLM-Omni server.')
-    scale: Annotated[float, Field(ge=0, le=10, allow_inf_nan=False)] = Field(
+    scale: Annotated[float, Field(ge=0, le=H3_LORA_SCALE_MAX, allow_inf_nan=False)] = Field(
         default=1.0, description="Multiplier applied on top of the adapter's own alpha/rank scaling.")
 
     @field_validator('name', 'path')
@@ -46,7 +48,7 @@ class VideoWeights(BaseModel):
         description='request sends lora with each job; server_merged means the server merged it at startup.')
     lora: tuple[H3Lora, ...] = Field(default=(), max_length=1, exclude_if=lambda value: not value,
         description='Server-local adapter activated by each request.')
-    numInferenceSteps: Annotated[StrictInt, Field(ge=1, le=1000)] | None = Field(default=None, exclude_if=lambda value: value is None,
+    numInferenceSteps: Annotated[StrictInt, Field(ge=1, le=H3_WEIGHT_STEPS_MAX)] | None = Field(default=None, exclude_if=lambda value: value is None,
         description='Denoising updates sent as num_inference_steps; null omits the field.')
     flowShift: Shift | None = Field(default=None, exclude_if=lambda value: value is None,
         description='Video sigma shift sent as flow_shift; null omits the field.')

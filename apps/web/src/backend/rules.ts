@@ -32,7 +32,8 @@ import {
 } from "../features/media-tools/audioTask.ts";
 import { tNow } from "../i18n/messages.ts";
 import type { MessageKey } from "../i18n/types.ts";
-import type { ModelAvailability } from "../contracts/generated.ts";
+import type { ModelAvailability, VideoWeights } from "../contracts/generated.ts";
+import { weightsLabel } from "./h3Weights.ts";
 
 /** Model configurations and input rules published by the local API. */
 export type ModelKind = "agent" | "image" | "video" | "audio" | "vision";
@@ -127,6 +128,7 @@ export interface ModelConfig {
   inputModalities?: ("text" | "image" | "video" | "audio")[] | null;
   videoAdapter?: VideoAdapter;
   videoCapabilities?: VideoCapabilities | null;
+  videoWeights?: VideoWeights | null;
 }
 
 export interface BackendReference {
@@ -279,10 +281,11 @@ const LOCAL_MODEL_NAMES: Record<string, "models.localH3.liteModelName"> = {
   "minimax-h3-lite": "models.localH3.liteModelName",
 };
 
-export function modelLabel(config: Pick<ModelConfig, "modelId">) {
+export function modelLabel(config: Pick<ModelConfig, "modelId"> & Pick<Partial<ModelConfig>, "videoWeights">) {
   const local = LOCAL_MODEL_NAMES[config.modelId];
   if (local) return tNow(local);
-  return config.modelId.split("/").at(-1) || config.modelId;
+  const name = config.modelId.split("/").at(-1) || config.modelId;
+  return config.videoWeights ? `${name} · ${weightsLabel(config.videoWeights)}` : name;
 }
 
 export function backendModel(

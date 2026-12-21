@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { errorMessage } from "../../backend/api.ts";
 import {
   readModelCapabilities,
@@ -13,6 +13,8 @@ import {
   type VideoCapabilityDraft,
 } from "./VideoCapabilitiesEditor";
 import { useT } from "../../i18n/I18nProvider.tsx";
+import { H3WeightsEditor } from "./H3WeightsEditor";
+import { reportEditorError, type EditorErrors } from "./editorValidity.ts";
 
 export function ModelCapabilityCard({
   modelId,
@@ -44,6 +46,12 @@ export function ModelCapabilityCard({
   );
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const validity = useRef<EditorErrors>({ capabilities: "", weights: "" });
+  const report = (editor: keyof EditorErrors, message: string) => {
+    const [next, error] = reportEditorError(validity.current, editor, message);
+    validity.current = next;
+    onValidity(error);
+  };
   const adapter =
     options.videoAdapter ??
     saved?.videoAdapter ??
@@ -104,13 +112,17 @@ export function ModelCapabilityCard({
             connection.protocol,
           )
         : null;
-      onChange({ videoCapabilities: capabilities, videoAdapter: nextAdapter });
+      onChange({
+        videoCapabilities: capabilities,
+        videoAdapter: nextAdapter,
+        ...(nextAdapter === "standard" ? { videoWeights: null } : {}),
+      });
       setError("");
-      onValidity("");
+      report("capabilities", "");
     } catch (failure) {
       const message = errorMessage(failure);
       setError(message);
-      onValidity(message);
+      report("capabilities", message);
     }
   };
   const load = async (source: "preset" | "service") => {
@@ -317,6 +329,16 @@ export function ModelCapabilityCard({
               protocol={connection.protocol}
               onChange={(next) => updateDraft(next)}
             />
+            {connection.protocol === "vllm_omni" && (
+              <H3WeightsEditor
+                connection={connection}
+                modelId={modelId}
+                adapter={adapter}
+                value={"videoWeights" in options ? options.videoWeights : saved?.videoWeights}
+                onChange={(videoWeights) => onChange({ videoWeights })}
+                onValidity={(message) => report("weights", message)}
+              />
+            )}
           </>
         )}
         {error && (

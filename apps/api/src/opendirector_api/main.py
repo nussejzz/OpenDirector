@@ -47,13 +47,14 @@ from opendirector_api.local_h3 import local_h3_routes
 from opendirector.local_h3.manager import LocalH3Manager
 from opendirector.local_h3.moss_runtime import MossManager
 from opendirector.domain.providers.local_models import local_error
+from opendirector.domain.providers.h3_weight_presets import connection_weight_preset
 from opendirector_api.lan import LanAccess
 from opendirector_api.local_models import local_model_routes
 from opendirector_api.updates import update_routes
 from opendirector_api.examples import router as example_routes
 from opendirector_api.localization import localized_error, localized_rejections
 from opendirector_api.models import (ModelConfigInput, ModelConfigPublic, AgentModelTest,
-    ToolModelConnection, ToolModelDiscovery, ModelCapabilityRequest, ModelDiscoveryRequest, ModelBatchInput,
+    ToolModelConnection, ToolModelDiscovery, ModelCapabilityRequest, H3WeightsRequest, ModelDiscoveryRequest, ModelBatchInput,
     ConnectionDiscoveryRequest, ConnectionSaveRequest,
     ToolTaskCreate, ToolPlacement, ImageSelectionCreate, AvailabilityRefresh, AvailabilityCatalog,
     ModelAvailability as ModelAvailabilityResponse, ModelStorage, ModelStoragePublic)
@@ -476,6 +477,11 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
                                                   connection_type=value.connectionType, protocol=value.protocol, auth_mode=value.authMode,
                                                   proxy_mode=value.proxyMode, video_adapter=value.videoAdapter)
         return {'videoCapabilities': capabilities}
+
+    @app.post('/api/model-configs/h3-weights')
+    def h3_weight_preset(value: H3WeightsRequest):
+        return connection_weight_preset(value.model_dump(exclude={'videoWeights'}),
+                                        value.videoWeights.model_dump(mode='json') if value.videoWeights else None)
 
     @app.patch("/api/model-configs/{config_id}", response_model=ModelConfigPublic)
     def update_model_config(config_id: UUID, value: ModelConfigInput):

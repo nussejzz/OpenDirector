@@ -1,7 +1,8 @@
 import { useId, useRef, useState, type FormEvent } from "react";
-import { ApiError, errorMessage } from "../../backend/api.ts";
+import { errorMessage } from "../../backend/api.ts";
 import {
   MODEL_KINDS,
+  rejectedEntryCodes,
   type BackendModels,
   type ConnectionKind,
   type ConnectionSaveReceipt,
@@ -80,6 +81,13 @@ const REJECT_REASONS: Record<string, MessageKey> = {
   minimax_speech_model: "models.connection.rejectReason.invalidInput",
   model_storage_invalid: "models.connection.rejectReason.invalidInput",
   model_storage_incomplete: "models.connection.rejectReason.invalidInput",
+  h3_partition_conflict: "models.connection.rejectReason.h3Partition",
+  h3_weights_invalid: "models.connection.rejectReason.h3Weights",
+  h3_weights_connection: "models.connection.rejectReason.h3Weights",
+  h3_weights_fasth3_sampling: "models.connection.rejectReason.h3Weights",
+  h3_weights_fasth3_family: "models.connection.rejectReason.h3Weights",
+  h3_weights_task_partition: "models.connection.rejectReason.h3Weights",
+  h3_weights_single_model: "models.connection.rejectReason.h3Weights",
   not_found: "models.connection.rejectReason.notFound",
   request_failed: "models.connection.rejectReason.requestFailed",
   model_list_http_error: "models.connection.rejectReason.serviceRejected",
@@ -499,11 +507,9 @@ export function ModelConnectionForm({
         } catch (problem) {
           failure = failure || errorMessage(problem);
           if (previous) saved.push({ url: target, receipt: previous });
-          const code = problem instanceof ApiError
-            && problem.code === "connection_entries_rejected"
-            ? problem.code
-            : "request_failed";
-          for (const entry of entries) nextPending[entry.kind] = code;
+          const codes = rejectedEntryCodes(problem);
+          for (const entry of entries)
+            nextPending[entry.kind] = codes ? codes[entry.kind] ?? "connection_entries_rejected" : "request_failed";
         }
       }
       setReceipts(saved);

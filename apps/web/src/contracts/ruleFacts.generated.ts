@@ -28,6 +28,28 @@ export const RULE_FACTS = {
   "referenceMediaSeconds": 15,
   "fasth3MediaReferenceLimit": 12,
   "keyframeFps": 24,
+  "h3WeightStepsMax": 1000,
+  "h3WeightShiftMax": 100,
+  "h3LoraScaleMax": 10,
+  "h3PartitionTasks": {
+    "": [
+      "t2va",
+      "fl2va",
+      "ref2va"
+    ],
+    "combined": [
+      "t2va",
+      "fl2va",
+      "ref2va"
+    ],
+    "fl2va": [
+      "t2va",
+      "fl2va"
+    ],
+    "ref2va": [
+      "ref2va"
+    ]
+  },
   "controlVideoSeconds": [
     4,
     30

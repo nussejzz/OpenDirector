@@ -514,15 +514,49 @@ def test_h3_video_tools_are_offered_only_for_tasks_the_weights_serve(weights, ca
     assert capabilities_of({**config, 'modelId': 'FastH3-Omni', 'videoWeights': {'lora': []}}) == {'video.edit'}
 
 
-@pytest.mark.parametrize('mode,images,audio', [
-    ('first_frame', False, False), ('first_frame', True, False), ('reference', True, False),
-    ('continuation', False, False), ('continuation', True, False), ('continuation', False, True),
+@pytest.mark.parametrize('mode,images,audio,videos', [
+    ('first_frame', False, False, False), ('first_frame', True, False, False), ('reference', True, False, False),
+    ('continuation', False, False, False), ('continuation', True, False, False), ('continuation', False, True, False),
+    ('continuation', False, False, True),
 ])
-def test_the_gate_and_the_request_share_one_task_rule(mode, images, audio):
+def test_the_gate_and_the_request_share_one_task_rule(mode, images, audio, videos):
     from opendirector.domain.providers.h3_weights import h3_task
     from opendirector.integrations.vllm_omni import generation_fields
-    _, extra = generation_fields({'duration': 5}, mode, has_images=images, has_audio=audio)
-    assert extra['task'] == h3_task(mode, has_images=images, has_audio=audio)
+    _, extra = generation_fields({'duration': 5}, mode, has_images=images, has_audio=audio, has_videos=videos)
+    assert extra['task'] == h3_task(mode, has_images=images, has_audio=audio, has_videos=videos)
+
+
+@pytest.mark.parametrize('weights,refused', [
+    ({'partition': 'ref2va'}, False),
+    ({'partition': 'combined', 'tasks': ['ref2va']}, False),
+    ({'partition': 'fl2va'}, True),
+    ({'partition': 'combined', 'tasks': ['t2va']}, True),
+])
+def test_a_continuation_with_reference_videos_needs_a_ref2va_partition(weights, refused):
+    from opendirector.domain.creation import validate_generation
+    from opendirector.domain.creation.generation import ResolvedReference, VideoGenerationSpec
+    from opendirector.domain.creation.models import ModelConfigPublic
+    from opendirector.domain.input_rules import input_rules
+    from opendirector.domain.creation.assets import AssetRef
+
+    def video(number, role, transmission):
+        return ResolvedReference(referenceId=uuid4(), role=role, transmission=transmission,
+                                 asset=AssetRef(assetId=uuid4(), revision=1, fingerprint='sha256:' + f'{number:064x}', kind='video'),
+                                 metadata={'mimeType': 'video/mp4', 'size': 100, 'durationSeconds': 4})
+
+    config = {'kind': 'video', 'url': H3['url'], 'modelId': H3['modelId'], 'connectionType': 'self_hosted',
+              'protocol': 'vllm_omni', 'authMode': 'none', 'videoAdapter': 'minimax_h3', 'videoWeights': weights}
+    model = ModelConfigPublic(id=uuid4(), inputRules=input_rules(config), **config)
+    spec = VideoGenerationSpec(id=uuid4(), projectId=uuid4(), kind='video', purpose='generation', modelConfigId=model.id,
+                               prompt='Climb the stairs', parameters={'videoMode': 'continuation'})
+    references = (video(1, 'continuation', 'latent'), video(2, 'reference', 'content'))
+    if not refused:
+        validate_generation(spec, model, references, submitting=True)
+        return
+    with pytest.raises(ProjectError) as failure:
+        validate_generation(spec, model, references, submitting=True)
+    assert failure.value.code == 'h3_weights_task_unsupported' and 'ref2va' in str(failure.value)
+    validate_generation(spec, model, references[:1], submitting=True)
 
 
 def test_continuation_is_refused_across_weight_sets():
